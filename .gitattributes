@@ -1,0 +1,5 @@
+ql/qlchat.ssb text eol=lf
+ql/qlchat_bas text eol=lf
+ql/qlchat_exe binary
+ql/turbo_tk binary
+ql/boot text eol=lf

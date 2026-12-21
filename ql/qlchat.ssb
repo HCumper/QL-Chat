@@ -1,0 +1,465 @@
+## QL Chat. Build this source with Structured SuperBASIC.
+qcRun
+STOP
+
+DEFine PROCedure qcRun
+  LOCal key$, keyCode
+  share$ = "mdv1_"
+  DIM transcript$(239,72), remembered$(7,2000)
+  DIM menuRows$(11,72)
+  DIM draft$(2000), savedDraft$(2000)
+  DIM basicTicket$(8)
+  qcClear
+  draft$ = "" : notice$ = ""
+  RANDOMISE
+  MODE 4
+  OPEN #5,con_488x240a12x8
+  WINDOW #5,488,240,12,8
+  PAPER #5,0 : STRIP #5,0 : INK #5,7 : CSIZE #5,0,0
+  qcDraw
+  key$ = INKEY$(#5,10)
+  CURSOR_ON #5
+  REPeat chatLoop
+    key$ = INKEY$(#5,-1)
+    keyCode = CODE(key$)
+    SELect ON keyCode
+      =10,13:
+        IF draft$ = "/quit" THEN EXIT chatLoop
+        IF LEN(draft$) > 0 THEN qcSubmit
+      =27:
+        draft$ = "" : recallAt = 0 : qcDraft
+      =8,194:
+        IF LEN(draft$) = 1 THEN
+          draft$ = ""
+        ELSE
+          IF LEN(draft$) > 1 THEN draft$ = draft$(1 TO LEN(draft$)-1)
+        END IF
+        qcDraft
+      =192: qcRecall 1
+      =200: qcRecall -1
+      =208,216: qcScroll keyCode
+      =232: qcHelp
+      =244: qcDraw
+      =32 TO 126:
+        IF LEN(draft$) < 2000 THEN draft$ = draft$ & key$ : qcDraft
+    END SELect
+  END REPeat chatLoop
+  CLS #5 : CLOSE #5
+END DEFine qcRun
+
+DEFine PROCedure qcClear
+  firstLine = 0 : lineCount = 0 : viewLine = 1
+  chatId$ = "-" : recallCount = 0 : recallHead = 0 : recallAt = 0
+  attached$ = ""
+END DEFine qcClear
+
+DEFine PROCedure qcRemember(value$)
+  remembered$(recallHead) = value$
+  recallHead = (recallHead + 1) MOD 8
+  IF recallCount < 8 THEN recallCount = recallCount + 1
+  recallAt = 0
+END DEFine qcRemember
+
+DEFine PROCedure qcRecall(direction)
+  LOCal nextAt, slot
+  nextAt = recallAt + direction
+  IF nextAt < 0 OR nextAt > recallCount THEN RETurn
+  IF recallAt = 0 THEN savedDraft$ = draft$
+  recallAt = nextAt
+  IF recallAt = 0 THEN
+    draft$ = savedDraft$
+  ELSE
+    slot = (recallHead + 8 - recallAt) MOD 8
+    draft$ = remembered$(slot)
+  END IF
+  qcDraft
+END DEFine qcRecall
+
+DEFine PROCedure qcBottom
+  viewLine = lineCount - 17
+  IF viewLine < 1 THEN viewLine = 1
+END DEFine qcBottom
+
+DEFine PROCedure qcScroll(keyCode)
+  IF keyCode = 208 AND viewLine > 1 THEN viewLine = viewLine - 1 : qcDraw
+  IF keyCode = 216 AND viewLine + 17 < lineCount THEN viewLine = viewLine + 1 : qcDraw
+END DEFine qcScroll
+
+DEFine PROCedure qcDraw
+  LOCal row, slot
+  CLS #5
+  INK #5,4 : AT #5,0,0 : PRINT #5,"QL Chat";
+  IF chatId$ <> "-" THEN PRINT #5,"  ";chatId$;
+  INK #5,7
+  IF LEN(attached$) > 0 THEN AT #5,1,0 : PRINT #5,"File  ";attached$;
+  FOR row = 0 TO 17
+    IF viewLine + row <= lineCount THEN
+      slot = (firstLine + viewLine + row - 1) MOD 240
+      AT #5,row+2,0 : PRINT #5,transcript$(slot);
+    END IF
+  END FOR row
+  AT #5,20,0 : PRINT #5,"Up/Down scroll   Left/Right recall   F1 or /help for commands";
+  AT #5,21,0 : PRINT #5,notice$;
+  AT #5,22,0 : PRINT #5,"/attach choose file   /detach remove attachment";
+  qcDraft
+END DEFine qcDraw
+
+DEFine PROCedure qcHelp
+  LOCal helpKey$(1), helpCode
+  REPeat helpLoop
+    CLS #5
+    INK #5,4 : AT #5,0,0 : PRINT #5,"QL Chat slash commands";
+    INK #5,7 : AT #5,2,0
+    PRINT #5,"/help                       Show this list."
+    PRINT #5,"/new                        Start a new chat."
+    PRINT #5,"/chats [PAGE]               List saved chats."
+    PRINT #5,"/open ID                    Open a saved chat."
+    PRINT #5,"/rename TITLE               Rename the current chat."
+    PRINT #5,"/export                     Export the chat to Windows."
+    PRINT #5,"/delete, /delete yes        Ask to archive, then confirm."
+    PRINT #5,"/model [NUMBER|ID|default]  List or select models. /models also lists."
+    PRINT #5,"/effort [LEVEL|auto]        Show or set reasoning effort."
+    PRINT #5,"/search QUESTION            Search the web."
+    PRINT #5,"/sources                    Browse the chat's citations."
+    PRINT #5,"/source NUMBER              Open a citation in Windows."
+    PRINT #5,"/attach, /files             Choose a Windows file."
+    PRINT #5,"/detach                     Remove the current attachment."
+    PRINT #5,"/savebasic                  Save and attach the program in memory."
+    PRINT #5,"/attachbasic                Attach the last saved BASIC listing."
+    PRINT #5,"/loadbasic [file]           Preview and confirm a BASIC replacement."
+    PRINT #5,"/quit                       Close QL Chat."
+    AT #5,21,0 : PRINT #5,"Enter sends a prompt. Esc stops a reply or clears a draft.";
+    AT #5,22,0 : PRINT #5,"Ctrl+Left erases. Ctrl+C switches jobs. F4 redraws.";
+    INK #5,4 : AT #5,23,0 : PRINT #5,"Esc, Enter or F1 returns to chat.";
+    REPeat helpKeys
+      helpKey$ = INKEY$(#5,-1)
+      helpCode = CODE(helpKey$)
+      SELect ON helpCode
+        =10,13,27,232: qcDraw : RETurn
+        =244: EXIT helpKeys
+      END SELect
+    END REPeat helpKeys
+  END REPeat helpLoop
+END DEFine qcHelp
+
+DEFine PROCedure qcDraft
+  LOCal tail$(70), length
+  length = LEN(draft$)
+  IF length > 70 THEN
+    tail$ = "<" & draft$(length-68 TO length)
+  ELSE
+    tail$ = draft$
+  END IF
+  AT #5,22,64 : PRINT #5,length;"/2000    ";
+  AT #5,23,0 : PRINT #5,"> ";tail$;"_";FILL$(" ",70-LEN(tail$));
+END DEFine qcDraft
+
+DEFine PROCedure qcLine(value$)
+  LOCal slot
+  IF lineCount < 240 THEN
+    slot = (firstLine + lineCount) MOD 240
+    lineCount = lineCount + 1
+  ELSE
+    slot = firstLine
+    firstLine = (firstLine + 1) MOD 240
+    IF viewLine > 1 THEN viewLine = viewLine - 1
+  END IF
+  transcript$(slot) = value$
+END DEFine qcLine
+
+DEFine PROCedure qcAddPrompt(value$)
+  LOCal index, last
+  FOR index = 1 TO LEN(value$) STEP 72
+    last = index + 71
+    IF last > LEN(value$) THEN last = LEN(value$)
+    qcLine value$(index TO last)
+  END FOR index
+END DEFine qcAddPrompt
+
+DEFine PROCedure qcSubmit
+  LOCal submitted$(2000), command$(8)
+  submitted$ = draft$ : draft$ = "" : recallAt = 0
+  IF LEN(submitted$) < 8 THEN
+    command$ = submitted$ & FILL$(" ",8-LEN(submitted$))
+  ELSE
+    command$ = submitted$(1 TO 8)
+  END IF
+  IF submitted$ = "/new" THEN
+    qcClear : notice$ = "New chat" : qcDraw : RETurn
+  END IF
+  IF submitted$ = "/help" THEN qcHelp : RETurn
+  IF submitted$ = "/chats" THEN qcExchange "list","" : RETurn
+  IF submitted$ = "/sources" THEN qcPick "sources","source","Sources","open" : RETurn
+  IF submitted$ = "/attach" OR submitted$ = "/files" THEN qcPick "files","attach","Attach a file","attach" : RETurn
+  IF submitted$ = "/detach" THEN qcExchange "detach","" : RETurn
+  IF submitted$ = "/savebasic" THEN qcBasic "basic-save" : RETurn
+  IF submitted$ = "/attachbasic" THEN qcExchange "basic-attach","" : RETurn
+  IF submitted$ = "/loadbasic" THEN qcBasic "basic-load" : RETurn
+  IF submitted$ = "/loadbasic file" THEN qcBasic "basic-load-file" : RETurn
+  IF submitted$ = "/search" THEN notice$ = "Type /search followed by a question." : qcDraw : RETurn
+  IF command$(1 TO 8) = "/search " AND LEN(submitted$) > 8 THEN qcExchange "search",submitted$(9 TO LEN(submitted$)) : RETurn
+  IF command$(1 TO 8) = "/source " AND LEN(submitted$) > 8 THEN qcExchange "source",submitted$(9 TO LEN(submitted$)) : RETurn
+  IF submitted$ = "/model" OR submitted$ = "/models" THEN qcExchange "model","" : RETurn
+  IF submitted$ = "/effort" THEN qcExchange "effort","" : RETurn
+  IF command$(1 TO 7) = "/model " AND LEN(submitted$) > 7 THEN qcExchange "model",submitted$(8 TO LEN(submitted$)) : RETurn
+  IF command$(1 TO 8) = "/effort " AND LEN(submitted$) > 8 THEN qcExchange "effort",submitted$(9 TO LEN(submitted$)) : RETurn
+  IF command$(1 TO 7) = "/chats " AND LEN(submitted$) > 7 THEN qcExchange "list",submitted$(8 TO LEN(submitted$)) : RETurn
+  IF command$(1 TO 6) = "/open " AND LEN(submitted$) > 6 THEN qcExchange "open-with-file",submitted$(7 TO LEN(submitted$)) : RETurn
+  IF command$(1 TO 8) = "/rename " AND LEN(submitted$) > 8 THEN qcExchange "rename",submitted$(9 TO LEN(submitted$)) : RETurn
+  IF submitted$ = "/export" THEN qcExchange "export","" : RETurn
+  IF submitted$ = "/delete" THEN
+    notice$ = "Type /delete yes to move the current chat to the archive."
+    qcDraw : RETurn
+  END IF
+  IF submitted$ = "/delete yes" THEN qcExchange "archive","" : RETurn
+  qcExchange "ask",submitted$
+END DEFine qcSubmit
+
+DEFine FuNction qcBasicIdle
+  LOCal jobBase, savedStack
+  ## JS QDOS at $28000. SV_BASIC points to the Job 0 header.
+  IF VER$ <> "JS" THEN RETurn 0
+  jobBase = PEEK_L(163856)
+  ## The direct command reader is suspended in IO.EDIT with PC $79EA. D1 is
+  ## its editing state, and the return address distinguishes INPUT.
+  IF PEEK_W(jobBase+20) <> -1 OR PEEK_L(jobBase+98) <> 31210 THEN RETurn 0
+  IF PEEK_L(jobBase+36) <> 0 OR PEEK(jobBase+274) <> 0 THEN RETurn 0
+  savedStack = PEEK_L(jobBase+92)
+  RETurn PEEK_L(savedStack+4) = 19506 AND PEEK_L(savedStack) = 0
+END DEFine qcBasicIdle
+
+DEFine FuNction qcBasicDispatch(command$, completed$)
+  LOCal deadline, waitingKey$(1)
+  IF NOT qcBasicIdle THEN
+    notice$ = "SuperBASIC needs an idle, empty command prompt."
+    qcDraw : RETurn 0
+  END IF
+  COMMAND_LINE
+  TYPE_IN command$ & CHR$(10)
+  CURSOR_ON #5
+  deadline = DATE + 8
+  REPeat basicWait
+    waitingKey$ = INKEY$(#5,5)
+    IF FTEST(completed$) = 0 AND qcBasicIdle THEN RETurn 1
+    IF DATE >= deadline THEN EXIT basicWait
+  END REPeat basicWait
+  notice$ = "No completion signal. Check SuperBASIC before retrying."
+  qcDraw
+  RETurn 0
+END DEFine qcBasicDispatch
+
+DEFine PROCedure qcBasic(operation$)
+  LOCal ticket$(8), temporary$(24), destination$(24), backup$(24), staged$(24)
+  LOCal saveCmd$(80), approve$(1), pos, keyValue
+  basicTicket$ = ""
+  qcExchange operation$,share$
+  ticket$ = basicTicket$
+  IF LEN(ticket$) <> 8 THEN RETurn
+  FOR pos = 1 TO 8
+    keyValue = CODE(ticket$(pos))
+    IF (keyValue < 48 OR keyValue > 57) AND (keyValue < 97 OR keyValue > 102) THEN
+      notice$ = "Invalid BASIC transfer ticket." : qcDraw : RETurn
+    END IF
+  END FOR pos
+  temporary$ = share$ & "qct" & ticket$ & "_bas"
+  IF operation$ = "basic-save" THEN
+    destination$ = share$ & "qcs" & ticket$ & "_bas"
+  ELSE
+    destination$ = share$ & "qcb" & ticket$ & "_bas"
+    notice$ = "Replace BASIC in memory? Y = back up and load. Esc = cancel."
+    qcDraw
+    approve$ = INKEY$(#5,-1)
+    IF approve$ <> "y" AND approve$ <> "Y" THEN
+      notice$ = "Load cancelled." : qcDraw : RETurn
+    END IF
+  END IF
+  IF FTEST(temporary$) <> -7 OR FTEST(destination$) <> -7 THEN
+    notice$ = "A transfer file already exists. Please begin again." : qcDraw : RETurn
+  END IF
+  saveCmd$ = "SAVE " & temporary$ & ":RENAME " & temporary$ & " TO " & destination$
+  IF NOT qcBasicDispatch(saveCmd$,destination$) THEN RETurn
+  IF operation$ = "basic-save" THEN
+    qcExchange "basic-attach","" : RETurn
+  END IF
+  backup$ = destination$
+  qcLine "Backup: " & backup$
+  staged$ = share$ & "qcp" & ticket$ & "_bas"
+  destination$ = share$ & "qcr" & ticket$ & "_bas"
+  IF FTEST(staged$) <> 0 OR FTEST(temporary$) <> -7 OR FTEST(destination$) <> -7 THEN
+    notice$ = "Load files unavailable. The original program is backed up." : qcDraw : RETurn
+  END IF
+  saveCmd$ = "SAVE " & temporary$ & ":RENAME " & temporary$ & " TO " & destination$
+  IF qcBasicDispatch("LOAD " & staged$ & CHR$(10) & saveCmd$,destination$) THEN
+    qcExchange "basic-verify",ticket$
+  END IF
+END DEFine qcBasic
+
+DEFine PROCedure qcPick(menuRequest$,choiceAction$,menuTitle$,menuVerb$)
+  LOCal focused, menuKey$, menuCode, menuLine$, digitEnd, chosen$, pageWanted
+  pageWanted = 1
+  REPeat menuPagesLoop
+    menuCount = 0
+    qcExchange menuRequest$,"" & pageWanted
+    IF menuCount = 0 THEN RETurn
+    focused = 0
+    REPeat menuKeysLoop
+      qcMenuDraw focused,menuTitle$,menuVerb$
+      menuKey$ = INKEY$(#5,-1)
+      menuCode = CODE(menuKey$)
+      SELect ON menuCode
+        =27: qcDraw : RETurn
+        =208: IF focused > 0 THEN focused = focused - 1
+        =216: IF focused + 1 < menuCount THEN focused = focused + 1
+        =192: IF menuPage > 1 THEN pageWanted = menuPage - 1 : EXIT menuKeysLoop
+        =200: IF menuPage < menuPages THEN pageWanted = menuPage + 1 : EXIT menuKeysLoop
+        =10,13:
+          menuLine$ = menuRows$(focused)
+          FOR digitEnd = 2 TO LEN(menuLine$)
+            IF menuLine$(digitEnd) = "]" THEN EXIT digitEnd
+          END FOR digitEnd
+          IF digitEnd > 2 AND digitEnd <= LEN(menuLine$) THEN
+            chosen$ = menuLine$(2 TO digitEnd-1)
+            qcExchange choiceAction$,chosen$
+          END IF
+          RETurn
+      END SELect
+    END REPeat menuKeysLoop
+  END REPeat menuPagesLoop
+END DEFine qcPick
+
+DEFine PROCedure qcMenuDraw(focused,title$,verb$)
+  LOCal listRow
+  CLS #5
+  INK #5,4 : AT #5,0,0 : PRINT #5,title$;" ";menuPage;"/";menuPages;
+  INK #5,7
+  FOR listRow = 0 TO menuCount-1
+    AT #5,listRow+2,0
+    IF listRow = focused THEN INK #5,4 : PRINT #5,"> ";
+    IF listRow <> focused THEN PRINT #5,"  ";
+    PRINT #5,menuRows$(listRow);
+    INK #5,7
+  END FOR listRow
+  AT #5,20,0 : PRINT #5,"Up/Down select   Left/Right page   Enter ";verb$;"   Esc back";
+END DEFine qcMenuDraw
+
+DEFine PROCedure qcExchange(action$,argument$)
+  LOCal tag$, request$, ready$, frames$, cancel$, chan, deadline
+  LOCal value$, status$, frame$, returnedId$, returnedPrompt$(2000), key$, part, follow, stopped, heading
+  LOCal isPrompt, recalled$(2000)
+  isPrompt = 0 : recalled$ = argument$
+  IF action$ = "ask" OR action$ = "search" THEN isPrompt = 1
+  IF action$ = "search" THEN recalled$ = "/search " & argument$
+  tag$ = RND(10000 TO 29999) & RND(10000 TO 29999) & RND(10000 TO 29999)
+  request$ = share$ & "qcreq" & tag$
+  ready$ = share$ & "qcrdy" & tag$
+  frames$ = share$ & "qcpart" & tag$
+  cancel$ = share$ & "qcstop" & tag$
+  chan = FOP_NEW(request$)
+  IF chan < 0 THEN
+    IF isPrompt THEN draft$ = recalled$
+    notice$ = "Cannot write request on " & share$ & " (" & chan & ")"
+    qcDraw : RETurn
+  END IF
+  PRINT #chan,"QLCHAT2" : PRINT #chan,action$ : PRINT #chan,chatId$ : PRINT #chan,argument$
+  CLOSE #chan
+  chan = FOP_NEW(ready$)
+  IF chan < 0 THEN
+    DELETE request$
+    IF isPrompt THEN draft$ = recalled$
+    notice$ = "Cannot publish request (" & chan & ")"
+    qcDraw : RETurn
+  END IF
+  CLOSE #chan
+
+  IF isPrompt THEN
+    qcRemember recalled$
+    qcAddPrompt "You: " & recalled$
+    notice$ = "Waiting for reply. Esc stops."
+    IF action$ = "search" THEN notice$ = "Searching the web. Esc stops."
+  ELSE
+    notice$ = "Waiting for Windows..."
+  END IF
+  qcBottom : qcDraw
+  part = 1 : follow = 1 : stopped = 0 : heading = 0
+  deadline = DATE + 95
+  REPeat exchangeLoop
+    frame$ = frames$ & part
+    chan = FOP_IN(frame$)
+    IF chan >= 0 THEN
+      status$ = ""
+      IF NOT EOF(#chan) THEN INPUT #chan,status$
+      IF status$ <> "DATA" THEN
+        returnedId$ = "-" : returnedPrompt$ = ""
+        IF NOT EOF(#chan) THEN INPUT #chan,returnedId$
+        IF NOT EOF(#chan) THEN INPUT #chan,returnedPrompt$
+        IF status$ = "OPEN" OR status$ = "CLOSED" THEN qcClear
+        IF returnedId$ <> "-" THEN chatId$ = returnedId$
+        IF status$ = "OPEN" AND LEN(returnedPrompt$) > 0 THEN qcRemember returnedPrompt$
+        IF status$ = "OPEN" AND action$ = "open-with-file" THEN INPUT #chan,attached$
+        IF status$ = "ATTACHED" THEN attached$ = returnedPrompt$
+        IF status$ = "DETACHED" THEN attached$ = ""
+        IF status$ = "BASIC" AND LEN(returnedPrompt$) = 8 THEN basicTicket$ = returnedPrompt$
+      END IF
+      IF status$ = "SOURCES" OR status$ = "FILES" THEN
+        INPUT #chan,menuPage : INPUT #chan,menuPages
+        REPeat menuRead
+          IF EOF(#chan) OR menuCount >= 12 THEN EXIT menuRead
+          INPUT #chan,value$
+          menuRows$(menuCount) = value$
+          menuCount = menuCount + 1
+        END REPeat menuRead
+        CLOSE #chan : DELETE frame$
+        notice$ = ""
+        RETurn
+      END IF
+      IF isPrompt AND heading = 0 AND status$ <> "ERROR" THEN
+        IF status$ <> "DATA" OR NOT EOF(#chan) THEN qcLine "Assistant:" : heading = 1
+      END IF
+      IF status$ = "ERROR" THEN qcLine "Bridge error:"
+      REPeat frameLoop
+        IF EOF(#chan) THEN EXIT frameLoop
+        INPUT #chan,value$
+        qcLine value$
+      END REPeat frameLoop
+      CLOSE #chan : DELETE frame$
+      part = part + 1
+      deadline = DATE + 95
+      IF status$ <> "DATA" THEN EXIT exchangeLoop
+      IF stopped = 0 THEN
+        IF heading THEN notice$ = "Receiving reply. Esc stops."
+        IF NOT heading THEN notice$ = "Thinking. Esc stops."
+        IF action$ = "search" AND NOT heading THEN notice$ = "Searching the web. Esc stops."
+      END IF
+      IF follow THEN qcBottom
+      qcDraw
+      key$ = INKEY$(#5)
+    ELSE
+      key$ = INKEY$(#5,8)
+    END IF
+    IF LEN(key$) > 0 THEN
+      IF CODE(key$) = 27 AND isPrompt AND stopped = 0 THEN
+        chan = FOP_NEW(cancel$)
+        IF chan >= 0 THEN
+          CLOSE #chan : stopped = 1 : notice$ = "Stopping..." : qcDraw
+        END IF
+      END IF
+      IF CODE(key$) = 208 THEN follow = 0 : qcScroll 208
+      IF CODE(key$) = 244 THEN qcDraw
+      IF CODE(key$) = 216 THEN
+        qcScroll 216
+        IF viewLine + 17 >= lineCount THEN follow = 1
+      END IF
+    END IF
+    IF DATE >= deadline THEN
+      IF isPrompt AND stopped = 0 THEN
+        chan = FOP_NEW(cancel$)
+        IF chan >= 0 THEN CLOSE #chan
+      END IF
+      notice$ = "No reply. Check the Windows bridge and shared folder."
+      qcDraw : RETurn
+    END IF
+  END REPeat exchangeLoop
+  qcLine ""
+  IF follow OR status$ = "OPEN" THEN qcBottom
+  notice$ = "" : qcDraw
+END DEFine qcExchange

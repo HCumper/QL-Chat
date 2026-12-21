@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Chats.fs" />
+    <Compile Include="Attachments.fs" />
+    <Compile Include="BasicMemory.fs" />
+    <Compile Include="Models.fs" />
+    <Compile Include="Citations.fs" />
+    <Compile Include="Responses.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+</Project>

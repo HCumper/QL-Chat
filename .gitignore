@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+/shared/
+/shared-chats/
+/shared-demo-chats/
+/shared-attachments/
+.env
+.env.*
