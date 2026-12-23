@@ -3,3 +3,13 @@ ql/qlchat_bas text eol=lf
 ql/qlchat_exe binary
 ql/turbo_tk binary
 ql/boot text eol=lf
+ql/qpc_boot text eol=lf
+ql/qpc_boot.win.gz binary
+desktop/*.lnk binary
+runtime/qpc/QLChat.ini -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+runtime/windows/*.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+runtime/**/*.bin binary
+runtime/**/*.dll binary
+runtime/**/*.exe binary
+runtime/**/*.pdb binary
+runtime/**/*.win binary

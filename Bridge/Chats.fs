@@ -13,7 +13,13 @@ type Message = { role: string; content: string }
 type Source = { Number: int; Title: string; Url: string }
 type Turn = { Prompt: string; Answer: string; Status: string; Search: bool; Sources: Source list option }
 type Attachment = { Name: string; Content: string }
-type Chat = { Id: string; Title: string; Updated: DateTimeOffset; Turns: Turn list; Attachment: Attachment option }
+type Chat =
+    { Id: string
+      Title: string
+      Updated: DateTimeOffset
+      Turns: Turn list
+      Attachment: Attachment option
+      BasicProgram: Attachment option }
 
 let displayText (text: string) =
     let ascii = StringBuilder()
@@ -94,7 +100,7 @@ type Store(folder: string) =
                  |> Seq.find (fun id ->
                      not (File.Exists(chatFile id) || File.Exists(Path.Combine(folder, "archive", id + ".json"))))
         { Id = id; Title = prompt.Substring(0, min 55 prompt.Length); Updated = DateTimeOffset.UtcNow
-          Turns = []; Attachment = None }
+          Turns = []; Attachment = None; BasicProgram = None }
 
     member _.Save(chat: Chat) =
         Directory.CreateDirectory(folder) |> ignore

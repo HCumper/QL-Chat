@@ -1,14 +1,30 @@
 # QL Chat
 
-QL Chat is a conversational client for the Sinclair QL. The front end is written in Structured SuperBASIC. A Windows console bridge written in F# on .NET 8 calls the OpenAI Responses API and exchanges plain-text files with Q-emuLator.
+QL Chat is a conversational client for the Sinclair QL. The front end is written in Structured SuperBASIC. A Windows console bridge written in F# on .NET 8 calls the OpenAI Responses API and exchanges plain-text files with Q-emuLator or QPC II.
 
 ## Desktop launcher
 
 Double-click **QL Chat** on the Windows desktop. The launcher loads the workspace API key, starts the bridge, and opens Q-emuLator with its own [configuration](QL%20Chat.QCF). Slot 1 mounts `C:\Source\QLChat\shared`, and the [boot program](ql/boot) starts the Turbo-compiled client as a separate QDOS job. Close the Q-emuLator window to stop the bridge.
 
-Press **Ctrl+C on the QL keyboard** to switch keyboard input between QL Chat and SuperBASIC. You can load and run your own SuperBASIC program while chat is open. `/quit` closes the chat job. To start it again in the same emulator session, enter `EXEC mdv1_qlchat_exe` at the SuperBASIC prompt. [QDOS keyboard switching](https://superbasic-manual.readthedocs.io/en/latest/Appendices/Appendix12.html)
+Press **Ctrl+C on the QL keyboard** to switch between QL Chat and SuperBASIC. With the JS ROM used by the Q-emuLator launcher, switching back to chat repaints the full screen, including after a SuperBASIC program changes the display mode. **F4** also repaints QL Chat. `/quit` closes the chat job. To start it again in the same emulator session, enter `EXEC mdv1_qlchat_exe` at the SuperBASIC prompt. [QDOS keyboard switching](https://superbasic-manual.readthedocs.io/en/latest/Appendices/Appendix12.html)
 
-**QL Chat Debug** opens the same session with a visible PowerShell console showing bridge status. Both shortcuts run [Launch-QLChat.ps1](Launch-QLChat.ps1). Run the script with `-Demo` from PowerShell for the same startup and shutdown in offline mode.
+Double-click **QL Chat QPC** to start QPC II 5.02 with SMSQ/E 3.38. The dedicated profile mounts the same `shared` folder as `DOS1_`. Its [boot program](ql/qpc_boot) renames the DOS device to `MDV_` and starts the same compiled chat job. QPC uses the same saved chats, so close the other QL Chat emulator before starting this one. Closing QPC stops the bridge. Use **Ctrl+C** to cycle between console windows until the one you want is visible. QL Chat repaints as soon as its window is active.
+
+For the bundled QPC SMSQ/E 3.38 image, the launcher generates a separate `qlchat-smsqe.bin` that fixes missed Ctrl+C presses when the Windows keyboard driver has already translated the key. QPC loads it with `-os`. The original `smsqe.bin` stays available, and other SMSQ/E builds use their own keyboard driver code.
+
+**QL Chat Debug** opens Q-emuLator with a visible PowerShell console showing bridge status. The shortcuts run [Launch-QLChat.ps1](Launch-QLChat.ps1). Run the script with `-Demo` from PowerShell to test offline. Add `-Qpc` for QPC or `-DebugConsole` to see bridge status.
+
+Git contains copies of the [desktop shortcuts](desktop), the [published Windows bridge](runtime/windows), and the [QPC runtime and boot profile](runtime/qpc). The shortcuts use the existing `C:\Source\QLChat` layout. To restore this installation, close QL Chat and run the following from the checkout.
+
+```powershell
+$installedRuntime = 'C:\Source\codex-workspace\artifacts\qlchat'
+New-Item -ItemType Directory -Force $installedRuntime, .\shared | Out-Null
+Copy-Item .\runtime\windows, .\runtime\qpc -Destination $installedRuntime -Recurse -Force
+Copy-Item .\ql\boot, .\ql\qlchat_exe, .\ql\qlchat_bas, .\ql\turbo_tk -Destination .\shared -Force
+Copy-Item .\desktop\*.lnk -Destination ([Environment]::GetFolderPath('DesktopDirectory')) -Force
+```
+
+For subsequent releases, refresh the tracked runtime copies from the tested installation. Git ignores the live mailbox, saved chats (including offline demo chats), and attachments. Q-emuLator and the .NET 8 runtime are separate installs.
 
 ## Start the bridge manually
 
@@ -57,9 +73,9 @@ Press **F1** or type `/help` to see the full slash-command list. Press **Esc**, 
 | `/sources` | Select a citation with **Up/Down**, then press **Enter** to open it in your Windows browser. **Left/Right** change pages. **Esc** returns to chat. |
 | `/source NUMBER` | Open a citation directly, such as `/source 2` for `[2]`. |
 | `/attach` | Choose a Windows file with **Up/Down** and **Enter**. **Left/Right** change pages and **Esc** goes back. |
-| `/detach` | Clear the current chat's attachment. |
+| `/detach` | Clear the current attachment and working program from the chat. |
 | `/savebasic` | Save and attach the current SuperBASIC listing. |
-| `/loadbasic` or `/loadbasic file` | Preview and confirm loading the latest reply's listing or the current attachment. |
+| `/loadbasic` or `/loadbasic file` | Preview and confirm loading a reply's listing or the current attachment. `/loadbasic` can recover the most recent proposal after a later chat message. |
 | `/rename TITLE` | Rename the open chat. |
 | `/export` | Export the open chat as a plain-text file on Windows. |
 | `/delete`, then `/delete yes` | Move the open chat to the archive. |
@@ -81,11 +97,15 @@ Select a file and press **Enter**, then type a question normally. The file name 
 
 ### Work with the program in SuperBASIC memory
 
+Ask in chat for a program and say where you want it loaded. For example, “Write a SuperBASIC program that prints the first 20 prime numbers and put it in interpreter memory.” QL Chat previews the proposed listing. Press **Y** to back up and replace the program in memory, or **Esc** to cancel. Then ask for a change in the same chat, such as “Make it ask how many primes to print.” The next edit uses the verified listing from the previous load.
+
+If the program in memory differs from that listing, QL Chat stops before loading a proposed edit. Use `/savebasic` to refresh the working program and ask for the edit again. The slash commands also let you manage the program directly.
+
 1. Enter `/savebasic` in QL Chat. It saves a snapshot on the shared drive and attaches the listing to your chat.
 2. To load a revision, ask for the complete, numbered SuperBASIC listing in one code block. Enter `/loadbasic` to preview the latest reply or `/loadbasic file` to preview the current attachment.
 3. Press **Y** to back up the current listing and replace the program in memory, or **Esc** to cancel. QL Chat shows the backup filename. To restore later, enter `LOAD` with that filename at the SuperBASIC prompt. Run the new program separately when you choose. [SuperBASIC SAVE](https://superbasic-manual.readthedocs.io/en/latest/S/save.html), [SuperBASIC LOAD](https://superbasic-manual.readthedocs.io/en/latest/L/load.html)
 
-These commands work directly from QL Chat with the desktop launcher's JS ROM. Leave SuperBASIC at an empty command prompt before using either command. The workflow transfers printable ASCII listings up to 128 KiB. Backups contain the listing. Loading replaces the program and clears its runtime state. QL Chat accepts ascending line numbers and loads the listing for inspection before you run it. Snapshots, staged listings, and backups stay in the shared Windows folder.
+These commands work directly from QL Chat with the Q-emuLator launcher's JS ROM and the QPC launcher's SMSQ/E. Leave the main interpreter (Job 0) at an empty command prompt before using either command. QPC briefly brings Job 0 to the foreground while it carries out the transfer and then returns to QL Chat. The workflow transfers printable ASCII listings up to 128 KiB. Backups contain the listing. Loading replaces the program and clears its runtime state. QL Chat accepts ascending line numbers and loads the listing for inspection before you run it. Snapshots, staged listings, and backups stay in the shared Windows folder.
 
 ## Edit and regenerate the client
 
@@ -123,5 +143,7 @@ The bridge publishes ASCII reply files as `qcpart<ID><sequence>`, starting at se
 The `search` operation sends a question to the selected model with web search. The `sources` operation takes a page number and returns a `SOURCES` frame whose body begins with the current page and total pages, followed by labeled citations. The `source` operation takes a citation number from the active chat. Windows opens the stored HTTP or HTTPS address using the default browser.
 
 The `files` operation returns a `FILES` picker page in the same format. The `attach` operation selects an entry from the most recent page and returns `ATTACHED` with its filename in the recall field. `detach` clears the attachment. `open-with-file` adds the current filename, or a blank line, before the normal `OPEN` frame body.
+
+A successful ordinary reply with a validated `ql-memory` listing returns `BASIC-PROPOSAL`. The client requests a load preview and waits for confirmation. Before sending the load command, it saves a backup and uses `basic-check-backup` to check it against the chat's working listing. `basic-verify` records the verified read-back for the next edit.
 
 The client allows up to 95 seconds between frames. Closing either side mid-request can leave mailbox files behind. Claimed requests are never resubmitted automatically. Stop both programs before removing leftover mailbox files.

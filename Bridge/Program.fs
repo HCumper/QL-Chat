@@ -11,7 +11,7 @@ open System.Threading
 open System.Threading.Tasks
 open Chats
 
-type Emulator = { Executable: string; Configuration: string }
+type Emulator = { Executable: string; Configuration: string; Qpc: bool }
 type Request = Legacy of previous: string * prompt: string | Command of operation: string * chatId: string * argument: string
 type ResultFrame = { Status: string; ChatId: string; Recall: string; Lines: string list }
 
@@ -123,7 +123,8 @@ let runPrompt (store: Store) ask search timeLimit marker (shutdown: Cancellation
 
     let! status, notice, parts =
         let file = if search then None else chat.Attachment
-        generate (ask file) timeLimit (Some (marker, fun () -> publishLines [])) shutdown (turnMessages chat.Turns) prompt emit
+        let basicProgram = if search then None else chat.BasicProgram
+        generate (ask file basicProgram) timeLimit (Some (marker, fun () -> publishLines [])) shutdown (turnMessages chat.Turns) prompt emit
     let answerText, matchingSources =
         if search then
             let rendered, matched = Citations.format (sources chat) parts
@@ -143,7 +144,10 @@ let runPrompt (store: Store) ask search timeLimit marker (shutdown: Cancellation
     let finalStatus = if status = "ERROR" && answerText <> "" then "INCOMPLETE" else status
     let noticeLines = if notice = "" then [] else wrap ("[" + notice + "]") |> Seq.toList
     let sourceHint = if List.isEmpty matchingSources then [] else [ ""; "Use /sources to choose a link, or /source NUMBER." ]
-    let result = payload finalStatus (tail @ noticeLines @ sourceHint)
+    let replyStatus =
+        if finalStatus = "OK" && not search && BasicMemory.proposesLoad answerText then "BASIC-PROPOSAL"
+        else finalStatus
+    let result = payload replyStatus (tail @ noticeLines @ sourceHint)
     if finalStatus = "OK" || finalStatus = "STOPPED" || answerText <> "" then
         let turn =
             { Prompt = prompt; Answer = answerText; Status = finalStatus; Search = search
@@ -179,9 +183,10 @@ let chatCommand (store: Store) (inbox: Attachments.Inbox) (memory: BasicMemory.E
     let chatSources () =
         if chatId = "-" then raise (ChatError "This chat has no web sources. Use /search QUESTION first.")
         sources (store.Load(chatId))
-    let attach file message =
+    let attach file isBasicSnapshot message =
         let chat = if chatId = "-" then store.New(file.Name) else store.Load(chatId)
-        store.Save({ chat with Attachment = Some file })
+        let basicProgram = if isBasicSnapshot then Some file else chat.BasicProgram
+        store.Save({ chat with Attachment = Some file; BasicProgram = basicProgram })
         { Status = "ATTACHED"; ChatId = chat.Id; Recall = displayLabel 65 file.Name; Lines = [ message ] }
     match operation with
     | "list" ->
@@ -240,21 +245,32 @@ let chatCommand (store: Store) (inbox: Attachments.Inbox) (memory: BasicMemory.E
             match Int32.TryParse(argument) with
             | true, number when number > 0 -> inbox.Select(number)
             | _ -> raise (ChatError "Open /attach and select a file from the list.")
-        attach file "File attached. Type a question about it."
+        attach file false "File attached. Type a question about it."
     | "basic-save" ->
         let token, lines = memory.PrepareSave(argument)
         { Status = "BASIC"; ChatId = "-"; Recall = token; Lines = lines }
-    | "basic-attach" -> attach (memory.Capture()) "SuperBASIC snapshot attached. Ask about the program."
+    | "basic-attach" -> attach (memory.Capture()) true "SuperBASIC snapshot attached. Ask about the program."
     | "basic-load" | "basic-load-file" ->
         if chatId = "-" then raise (ChatError "Open a chat with a BASIC reply or attachment first.")
         let token, lines = memory.PrepareLoad(store.Load(chatId), (operation = "basic-load-file"), argument)
         { Status = "BASIC"; ChatId = "-"; Recall = token; Lines = lines }
-    | "basic-verify" -> payload "NOTICE" (wrap (memory.VerifyLoad(argument)) |> Seq.toList)
+    | "basic-check-backup" ->
+        memory.CheckBackup(store.Load(chatId), argument)
+        payload "BASIC-CHECK-OK" []
+    | "basic-verify" ->
+        let chat = store.Load(chatId)
+        let readBack = memory.VerifyLoad(chat.Id, argument)
+        store.Save({ chat with BasicProgram = readBack })
+        match readBack with
+        | Some _ -> payload "NOTICE" [ "Loaded into SuperBASIC. Ask for an edit to this program." ]
+        | None -> payload "NOTICE" [ "The program differs from the preview. Check it before running."
+                                     "Use /savebasic to refresh the working listing." ]
     | "detach" ->
         if chatId <> "-" then
             let chat = store.Load(chatId)
-            if Option.isSome chat.Attachment then store.Save({ chat with Attachment = None })
-        payload "DETACHED" [ "No file attached to this chat." ]
+            if Option.isSome chat.Attachment || Option.isSome chat.BasicProgram then
+                store.Save({ chat with Attachment = None; BasicProgram = None })
+        payload "DETACHED" [ "Cleared the attachment and working program from this chat." ]
     | "sources" ->
         let values = chatSources () |> List.toArray
         if values.Length = 0 then payload "NOTICE" [ "This chat has no web sources. Use /search QUESTION first." ]
@@ -350,7 +366,7 @@ let watch (folder: string) storage defaultModel ask openUrl (cancellation: Cance
                                     let answer = StringBuilder()
                                     let active = Models.effective defaultModel selection
                                     let! status, notice, _ =
-                                        generate (ask active false None) (TimeSpan.FromSeconds(65)) None cancellation context prompt
+                                        generate (ask active false None None) (TimeSpan.FromSeconds(65)) None cancellation context prompt
                                                  (fun delta -> answer.Append(delta) |> ignore)
                                     let response = answer.ToString()
                                     if status = "OK" && response <> "" then
@@ -376,8 +392,15 @@ let watch (folder: string) storage defaultModel ask openUrl (cancellation: Cance
 
 let runWithEmulator settings (shutdown: CancellationTokenSource) run = task {
     let start = ProcessStartInfo(Path.GetFullPath(settings.Executable), UseShellExecute = false)
-    start.ArgumentList.Add(Path.GetFullPath(settings.Configuration))
+    let configuration = Path.GetFullPath(settings.Configuration)
     start.WorkingDirectory <- Path.GetDirectoryName(start.FileName)
+    if settings.Qpc then
+        QpcKeyboard.tryPrepareImage start.WorkingDirectory (Path.GetDirectoryName(configuration))
+        |> Option.iter (fun image ->
+            start.ArgumentList.Add("-os")
+            start.ArgumentList.Add(image))
+        start.ArgumentList.Add("-ini")
+    start.ArgumentList.Add(configuration)
     start.Environment.Remove("OPENAI_API_KEY") |> ignore
     use emulator = Process.Start(start)
     let emulatorExit = emulator.WaitForExitAsync()
@@ -398,7 +421,9 @@ let parseArguments args =
         match rest with
         | [] -> Some (folder, demo, None)
         | ["--qemulator"; executable; configuration] ->
-            Some (folder, demo, Some { Executable = executable; Configuration = configuration })
+            Some (folder, demo, Some { Executable = executable; Configuration = configuration; Qpc = false })
+        | ["--qpc"; executable; configuration] ->
+            Some (folder, demo, Some { Executable = executable; Configuration = configuration; Qpc = true })
         | _ -> None
     | [] -> None
 
@@ -447,8 +472,8 @@ let main args =
                 Console.Error.WriteLine("The shared folder must be writable.")
                 1
             | :? Win32Exception as error ->
-                Console.Error.WriteLine($"Could not start Q-emuLator. {error.Message}")
+                Console.Error.WriteLine($"Could not start the emulator. {error.Message}")
                 1
     | None ->
-        Console.Error.WriteLine("Usage: QLChat.Bridge <shared-folder> [--demo] [--qemulator <exe> <config>]")
+        Console.Error.WriteLine("Usage: QLChat.Bridge <shared-folder> [--demo] [--qemulator <exe> <config> | --qpc <exe> <ini>]")
         2

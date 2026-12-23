@@ -1,0 +1,4 @@
+100 QPC_WINDOWTITLE 'QL Chat QPC'
+110 LRESPR dos1_turbo_tk
+120 DOS_USE 'MDV'
+130 EXEC mdv1_qlchat_exe

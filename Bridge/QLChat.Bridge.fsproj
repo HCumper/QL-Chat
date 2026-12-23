@@ -10,6 +10,7 @@
     <Compile Include="Models.fs" />
     <Compile Include="Citations.fs" />
     <Compile Include="Responses.fs" />
+    <Compile Include="QpcKeyboard.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 </Project>

@@ -29,22 +29,42 @@ let private validate (text: string) =
         previous <- number
     String.concat "\n" lines + "\n", lines.Length
 
-let private fromReply (chat: Chat) =
-    let turn =
-        chat.Turns |> List.tryLast
-        |> Option.filter (fun turn -> turn.Status = "OK" && not turn.Search)
-        |> Option.defaultWith (fun () -> raise (ChatError "Ask for a complete numbered SuperBASIC listing first."))
-    let answer = turn.Answer.ReplaceLineEndings("\n")
+let private replyListing (answer: string) =
+    let answer = answer.ReplaceLineEndings("\n")
     let lines = answer.Split('\n')
     let fences =
         lines |> Array.indexed
         |> Array.choose (fun (index, line) ->
             if line.TrimStart().StartsWith("```", StringComparison.Ordinal) then Some index else None)
     match fences with
-    | [||] -> answer
+    | [||] -> "", answer
     | [| first; last |] when lines[last].Trim() = "```" ->
-        String.concat "\n" lines[first + 1 .. last - 1]
+        lines[first].Trim().Substring(3).Trim().ToLowerInvariant(), String.concat "\n" lines[first + 1 .. last - 1]
     | _ -> raise (ChatError "Ask for one complete numbered SuperBASIC code block.")
+
+let proposesLoad answer =
+    try
+        let language, listing = replyListing answer
+        if language = "ql-memory" then
+            validate listing |> ignore
+            true
+        else false
+    with ChatError _ -> false
+
+let private fromReply (chat: Chat) =
+    let successful turn = turn.Status = "OK" && not turn.Search
+    let listing turn = snd (replyListing turn.Answer) |> validate
+    match List.rev chat.Turns with
+    | [] -> raise (ChatError "Ask for a complete numbered SuperBASIC listing first.")
+    | latest :: earlier ->
+        try
+            if not (successful latest) then
+                raise (ChatError "Ask for a complete numbered SuperBASIC listing first.")
+            listing latest
+        with ChatError _ ->
+            match earlier |> List.tryFind (fun turn -> successful turn && proposesLoad turn.Answer) with
+            | Some proposal -> listing proposal
+            | None -> reraise ()
 
 let private fileName kind token = $"qc{kind}{token}_bas"
 
@@ -75,6 +95,14 @@ type Exchange(folder: string) =
     let newToken kinds =
         Seq.initInfinite (fun _ -> Guid.NewGuid().ToString("N")[..7])
         |> Seq.find (fun token -> kinds |> List.forall (fun kind -> not (File.Exists(path (fileName kind token)))))
+    let checkTicket chatId token =
+        if pendingLoad <> Some (chatId, token) then
+            raise (ChatError "This staged load is no longer current.")
+    let readListing kind token =
+        File.ReadAllText(path (fileName kind token), Encoding.Latin1)
+    let matching actual expected =
+        try comparable (fst (validate actual)) = comparable expected
+        with ChatError _ -> false
 
     member _.PrepareSave(devicePrefix) =
         let prefix = device devicePrefix
@@ -103,13 +131,13 @@ type Exchange(folder: string) =
 
     member _.PrepareLoad(chat, fromAttachment, devicePrefix) =
         let prefix = device devicePrefix
-        let source =
+        let content, count =
             if fromAttachment then
                 chat.Attachment
                 |> Option.map _.Content
                 |> Option.defaultWith (fun () -> raise (ChatError "Attach a numbered BASIC listing first."))
+                |> validate
             else fromReply chat
-        let content, count = validate source
         let token = newToken [ "p"; "b"; "t"; "r" ]
         let name = fileName "p" token
         let backup = fileName "b" token
@@ -117,7 +145,7 @@ type Exchange(folder: string) =
         let temporary = target + ".tmp"
         File.WriteAllText(temporary, content, Encoding.ASCII)
         File.Move(temporary, target)
-        pendingLoad <- Some token
+        pendingLoad <- Some (chat.Id, token)
         let preview = wrap (content.TrimEnd('\n')) |> Seq.truncate 8 |> Seq.toList
         token,
         [ yield $"{count} numbered lines staged in {prefix}{name}."
@@ -125,16 +153,21 @@ type Exchange(folder: string) =
           yield! List.truncate 7 preview
           if preview.Length > 7 then yield "Open the staged file for the complete listing." ]
 
-    member _.VerifyLoad(token) =
-        if pendingLoad <> Some token then
-            raise (ChatError "This staged load is no longer current.")
-        let readBack = File.ReadAllText(path (fileName "r" token), Encoding.Latin1)
-        let expected = File.ReadAllText(path (fileName "p" token), Encoding.ASCII)
-        let matches =
-            try comparable (fst (validate readBack)) = comparable expected
-            with ChatError _ -> false
+    member _.CheckBackup(chat: Chat, token) =
+        checkTicket chat.Id token
+        match chat.BasicProgram with
+        | Some previous when not (matching (readListing "b" token) previous.Content) ->
+            raise (ChatError "The program in memory changed. Use /savebasic to refresh it, then ask for the edit again.")
+        | _ -> ()
+
+    member _.VerifyLoad(chatId, token) =
+        checkTicket chatId token
+        let readBack = readListing "r" token
+        let expected = readListing "p" token
         pendingLoad <- None
-        if matches then
-            "Loaded into SuperBASIC. The program is ready to run."
-        else
-            "The listing in memory differs from the staged file. Check it before running."
+        let listing =
+            try Some (fst (validate readBack))
+            with ChatError _ -> None
+        listing
+        |> Option.filter (fun content -> comparable content = comparable expected)
+        |> Option.map (fun content -> { Name = fileName "r" token; Content = content })

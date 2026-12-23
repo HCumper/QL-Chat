@@ -12,16 +12,33 @@ DEFine PROCedure qcRun
   qcClear
   draft$ = "" : notice$ = ""
   RANDOMISE
-  MODE 4
-  OPEN #5,con_488x240a12x8
-  WINDOW #5,488,240,12,8
-  PAPER #5,0 : STRIP #5,0 : INK #5,7 : CSIZE #5,0,0
-  qcDraw
-  key$ = INKEY$(#5,10)
+  chatConsole = 0 : chatPainted = 0 : pickCode = 0
+  systemBase = SYS_VARS
+  classicQL = VER$ = "JS"
+  smsq = PEEK_L(systemBase) = 1397576529
+  IF NOT classicQL THEN MODE 4
+  IF smsq THEN
+    OPEN #5,con_512x256a0x0
+    ## Retain a full-screen primary in the Pointer Environment.
+    BORDER #5,8,0
+    chatChannelId = CHANNEL_ID(#5)
+    pickCode = ALCHP(8)
+    ## MOVEQ #IOP.PICK,D0; TRAP #3; MOVEQ #0,D0; RTS.
+    IF pickCode THEN
+      POKE_W pickCode,28796 : POKE_W pickCode+2,20035
+      POKE_W pickCode+4,28672 : POKE_W pickCode+6,20085
+    END IF
+  ELSE
+    OPEN #5,con_488x240a12x8
+    IF classicQL THEN chatConsole = qcChannelBlock(CHANNEL_ID(#5))
+  END IF
   CURSOR_ON #5
+  qcDraw
   REPeat chatLoop
-    key$ = INKEY$(#5,-1)
-    keyCode = CODE(key$)
+    key$ = INKEY$(#5,8)
+    IF qcNeedsDraw THEN qcDraw
+    keyCode = 0
+    IF LEN(key$) THEN keyCode = CODE(key$)
     SELect ON keyCode
       =10,13:
         IF draft$ = "/quit" THEN EXIT chatLoop
@@ -39,13 +56,63 @@ DEFine PROCedure qcRun
       =200: qcRecall -1
       =208,216: qcScroll keyCode
       =232: qcHelp
-      =244: qcDraw
+      =244: chatPainted = 0 : qcDraw
       =32 TO 126:
         IF LEN(draft$) < 2000 THEN draft$ = draft$ & key$ : qcDraft
     END SELect
   END REPeat chatLoop
   CLS #5 : CLOSE #5
+  IF pickCode THEN RECHP pickCode
 END DEFine qcRun
+
+DEFine FuNction qcChannelBlock(channelId)
+  LOCal channelIndex, channelTable
+  ## Channel IDs contain a tag in the high word and a table index in the low word.
+  channelIndex = channelId - 65536 * INT(channelId / 65536)
+  IF channelIndex > PEEK_W(systemBase+114) THEN RETurn 0
+  channelTable = PEEK_L(systemBase+120)
+  RETurn PEEK_L(channelTable + 4 * channelIndex)
+END DEFine qcChannelBlock
+
+DEFine FuNction qcHasFocus
+  LOCal console
+  IF smsq THEN
+    console = qcChannelBlock(chatChannelId)
+    ## PT_HEAD points to SD_PRWLT on the top primary window. The extended
+    ## screen block starts 48 bytes past the raw channel block.
+    IF PEEK_L(PEEK_L(console+4)+80) = console+44 THEN RETurn 1
+  ELSE
+    IF chatConsole <= 0 THEN RETurn 1
+    ## SV_KEYQ is the keyboard queue selected by Ctrl+C on JS QDOS.
+    IF PEEK_L(systemBase+76) = chatConsole+104 THEN RETurn 1
+  END IF
+  chatPainted = 0
+  RETurn 0
+END DEFine qcHasFocus
+
+DEFine FuNction qcNeedsDraw
+  IF NOT qcHasFocus THEN RETurn 0
+  RETurn NOT chatPainted
+END DEFine qcNeedsDraw
+
+DEFine FuNction qcPrepareDraw
+  IF NOT qcHasFocus THEN RETurn 0
+  IF NOT chatPainted THEN
+    ## Bit 3 of SV_MCSTA is set in Mode 8.
+    IF classicQL THEN
+      IF PEEK(systemBase+52) MOD 16 >= 8 THEN MODE 4
+    END IF
+    CURSOR_OFF #5
+    PAPER #5,0 : STRIP #5,0 : INK #5,7 : CSIZE #5,0,0
+    IF NOT smsq THEN
+      WINDOW #5,512,256,0,0 : CLS #5
+      WINDOW #5,488,240,12,8
+    END IF
+    CURSOR_ON #5
+    chatPainted = 1
+  END IF
+  RETurn 1
+END DEFine qcPrepareDraw
 
 DEFine PROCedure qcClear
   firstLine = 0 : lineCount = 0 : viewLine = 1
@@ -87,6 +154,7 @@ END DEFine qcScroll
 
 DEFine PROCedure qcDraw
   LOCal row, slot
+  IF NOT qcPrepareDraw THEN RETurn
   CLS #5
   INK #5,4 : AT #5,0,0 : PRINT #5,"QL Chat";
   IF chatId$ <> "-" THEN PRINT #5,"  ";chatId$;
@@ -100,50 +168,56 @@ DEFine PROCedure qcDraw
   END FOR row
   AT #5,20,0 : PRINT #5,"Up/Down scroll   Left/Right recall   F1 or /help for commands";
   AT #5,21,0 : PRINT #5,notice$;
-  AT #5,22,0 : PRINT #5,"/attach choose file   /detach remove attachment";
   qcDraft
 END DEFine qcDraw
 
 DEFine PROCedure qcHelp
   LOCal helpKey$(1), helpCode
   REPeat helpLoop
-    CLS #5
-    INK #5,4 : AT #5,0,0 : PRINT #5,"QL Chat slash commands";
-    INK #5,7 : AT #5,2,0
-    PRINT #5,"/help                       Show this list."
-    PRINT #5,"/new                        Start a new chat."
-    PRINT #5,"/chats [PAGE]               List saved chats."
-    PRINT #5,"/open ID                    Open a saved chat."
-    PRINT #5,"/rename TITLE               Rename the current chat."
-    PRINT #5,"/export                     Export the chat to Windows."
-    PRINT #5,"/delete, /delete yes        Ask to archive, then confirm."
-    PRINT #5,"/model [NUMBER|ID|default]  List or select models. /models also lists."
-    PRINT #5,"/effort [LEVEL|auto]        Show or set reasoning effort."
-    PRINT #5,"/search QUESTION            Search the web."
-    PRINT #5,"/sources                    Browse the chat's citations."
-    PRINT #5,"/source NUMBER              Open a citation in Windows."
-    PRINT #5,"/attach, /files             Choose a Windows file."
-    PRINT #5,"/detach                     Remove the current attachment."
-    PRINT #5,"/savebasic                  Save and attach the program in memory."
-    PRINT #5,"/attachbasic                Attach the last saved BASIC listing."
-    PRINT #5,"/loadbasic [file]           Preview and confirm a BASIC replacement."
-    PRINT #5,"/quit                       Close QL Chat."
-    AT #5,21,0 : PRINT #5,"Enter sends a prompt. Esc stops a reply or clears a draft.";
-    AT #5,22,0 : PRINT #5,"Ctrl+Left erases. Ctrl+C switches jobs. F4 redraws.";
-    INK #5,4 : AT #5,23,0 : PRINT #5,"Esc, Enter or F1 returns to chat.";
+    IF qcPrepareDraw THEN qcHelpDraw
     REPeat helpKeys
-      helpKey$ = INKEY$(#5,-1)
-      helpCode = CODE(helpKey$)
+      helpKey$ = INKEY$(#5,8)
+      helpCode = 0
+      IF LEN(helpKey$) THEN helpCode = CODE(helpKey$)
       SELect ON helpCode
         =10,13,27,232: qcDraw : RETurn
-        =244: EXIT helpKeys
+        =244: chatPainted = 0 : EXIT helpKeys
       END SELect
+      IF qcNeedsDraw THEN EXIT helpKeys
     END REPeat helpKeys
   END REPeat helpLoop
 END DEFine qcHelp
 
+DEFine PROCedure qcHelpDraw
+  CLS #5
+  INK #5,4 : AT #5,0,0 : PRINT #5,"QL Chat slash commands";
+  INK #5,7 : AT #5,2,0
+  PRINT #5,"/help                       Show this list."
+  PRINT #5,"/new                        Start a new chat."
+  PRINT #5,"/chats [PAGE]               List saved chats."
+  PRINT #5,"/open ID                    Open a saved chat."
+  PRINT #5,"/rename TITLE               Rename the current chat."
+  PRINT #5,"/export                     Export the chat to Windows."
+  PRINT #5,"/delete, /delete yes        Ask to archive, then confirm."
+  PRINT #5,"/model [NUMBER|ID|default]  List or select models. /models also lists."
+  PRINT #5,"/effort [LEVEL|auto]        Show or set reasoning effort."
+  PRINT #5,"/search QUESTION            Search the web."
+  PRINT #5,"/sources                    Browse the chat's citations."
+  PRINT #5,"/source NUMBER              Open a citation in Windows."
+  PRINT #5,"/attach, /files             Choose a Windows file."
+  PRINT #5,"/detach                     Clear the attachment and working program."
+  PRINT #5,"/savebasic                  Save and attach the program in memory."
+  PRINT #5,"/attachbasic                Attach the last saved BASIC listing."
+  PRINT #5,"/loadbasic [file]           Preview and confirm a BASIC replacement."
+  PRINT #5,"/quit                       Close QL Chat."
+  AT #5,21,0 : PRINT #5,"Enter sends a prompt. Esc stops a reply or clears a draft.";
+  AT #5,22,0 : PRINT #5,"Ctrl+Left erases. Ctrl+C switches jobs. F4 repaints the screen.";
+  INK #5,4 : AT #5,23,0 : PRINT #5,"Esc, Enter or F1 returns to chat.";
+END DEFine qcHelpDraw
+
 DEFine PROCedure qcDraft
   LOCal tail$(70), length
+  IF NOT qcHasFocus THEN RETurn
   length = LEN(draft$)
   IF length > 70 THEN
     tail$ = "<" & draft$(length-68 TO length)
@@ -192,10 +266,10 @@ DEFine PROCedure qcSubmit
   IF submitted$ = "/sources" THEN qcPick "sources","source","Sources","open" : RETurn
   IF submitted$ = "/attach" OR submitted$ = "/files" THEN qcPick "files","attach","Attach a file","attach" : RETurn
   IF submitted$ = "/detach" THEN qcExchange "detach","" : RETurn
-  IF submitted$ = "/savebasic" THEN qcBasic "basic-save" : RETurn
+  IF submitted$ = "/savebasic" THEN qcBasic "basic-save",0 : RETurn
   IF submitted$ = "/attachbasic" THEN qcExchange "basic-attach","" : RETurn
-  IF submitted$ = "/loadbasic" THEN qcBasic "basic-load" : RETurn
-  IF submitted$ = "/loadbasic file" THEN qcBasic "basic-load-file" : RETurn
+  IF submitted$ = "/loadbasic" THEN qcBasic "basic-load",0 : RETurn
+  IF submitted$ = "/loadbasic file" THEN qcBasic "basic-load-file",0 : RETurn
   IF submitted$ = "/search" THEN notice$ = "Type /search followed by a question." : qcDraw : RETurn
   IF command$(1 TO 8) = "/search " AND LEN(submitted$) > 8 THEN qcExchange "search",submitted$(9 TO LEN(submitted$)) : RETurn
   IF command$(1 TO 8) = "/source " AND LEN(submitted$) > 8 THEN qcExchange "source",submitted$(9 TO LEN(submitted$)) : RETurn
@@ -212,14 +286,17 @@ DEFine PROCedure qcSubmit
     qcDraw : RETurn
   END IF
   IF submitted$ = "/delete yes" THEN qcExchange "archive","" : RETurn
+  basicProposed = 0
   qcExchange "ask",submitted$
+  IF basicProposed THEN qcBasic "basic-load",1
 END DEFine qcSubmit
 
 DEFine FuNction qcBasicIdle
   LOCal jobBase, savedStack
   ## JS QDOS at $28000. SV_BASIC points to the Job 0 header.
-  IF VER$ <> "JS" THEN RETurn 0
-  jobBase = PEEK_L(163856)
+  IF smsq THEN RETurn qcSmsBasicQueue > 0
+  IF NOT classicQL THEN RETurn 0
+  jobBase = PEEK_L(systemBase+16)
   ## The direct command reader is suspended in IO.EDIT with PC $79EA. D1 is
   ## its editing state, and the return address distinguishes INPUT.
   IF PEEK_W(jobBase+20) <> -1 OR PEEK_L(jobBase+98) <> 31210 THEN RETurn 0
@@ -228,27 +305,91 @@ DEFine FuNction qcBasicIdle
   RETurn PEEK_L(savedStack+4) = 19506 AND PEEK_L(savedStack) = 0
 END DEFine qcBasicIdle
 
+DEFine FuNction qcSmsBasicQueue
+  LOCal jobBase, programCounter, basicBase, channelId, console, queue
+  ## SYS_JBTB points to the job table. Job 0 must be waiting on an empty line.
+  jobBase = PEEK_L(PEEK_L(systemBase+104))
+  IF PEEK_W(jobBase+20) <> -1 OR PEEK_L(jobBase+36) <> 0 THEN RETurn 0
+  programCounter = PEEK_L(jobBase+98)
+  IF programCounter < 6 THEN RETurn 0
+  ## The main command reader uses MOVEQ #IOB.ELIN,D0; TRAP #4; TRAP #3; MOVEQ #0,D6.
+  ## INPUT and ED wait at other call sites. Do not send commands to them.
+  IF PEEK_W(programCounter-6) <> 28676 OR PEEK_W(programCounter-4) <> 20036 THEN RETurn 0
+  IF PEEK_W(programCounter-2) <> 20035 OR PEEK_W(programCounter) <> 31744 THEN RETurn 0
+  basicBase = PEEK_L(jobBase+88)
+  IF basicBase <= 0 THEN RETurn 0
+  channelId = PEEK_L(basicBase + PEEK_L(basicBase+48))
+  IF channelId <> PEEK_L(jobBase+64) THEN RETurn 0
+  console = qcChannelBlock(channelId)
+  IF console <= 0 THEN RETurn 0
+  IF PEEK(console+18) = 0 OR PEEK(console+19) <> 4 OR PEEK_L(console+20) <> 0 THEN RETurn 0
+  ## SMSQ/E adds 48 bytes of Pointer Environment fields before SD_KEYQ.
+  queue = console+152
+  IF PEEK_L(queue+8) <> PEEK_L(queue+12) THEN RETurn 0
+  RETurn queue
+END DEFine qcSmsBasicQueue
+
+DEFine PROCedure qcSmsPick(jobId)
+  CALL pickCode,jobId,0,0,0,0,0,0,chatChannelId
+END DEFine qcSmsPick
+
+DEFine FuNction qcSmsDispatch(command$)
+  LOCal queue, firstByte, endByte, nextByte, startByte, index
+  queue = qcSmsBasicQueue
+  IF queue = 0 OR NOT qcHasFocus OR NOT pickCode THEN RETurn 0
+  firstByte = queue+16 : endByte = PEEK_L(queue+4)
+  startByte = PEEK_L(queue+8) : nextByte = startByte
+  IF startByte < firstByte OR startByte >= endByte THEN RETurn 0
+  IF LEN(command$) >= endByte-firstByte THEN RETurn 0
+  ## Publish the whole command to Job 0's console at once. The Pointer
+  ## Environment only lets the top job read its console.
+  FOR index = 1 TO LEN(command$)
+    POKE nextByte,CODE(command$(index))
+    nextByte = nextByte+1
+    IF nextByte = endByte THEN nextByte = firstByte
+  END FOR index
+  IF NOT qcHasFocus OR qcSmsBasicQueue <> queue OR PEEK_L(queue+8) <> startByte THEN RETurn 0
+  POKE_L queue+8,nextByte
+  qcSmsPick 0
+  RETurn 1
+END DEFine qcSmsDispatch
+
 DEFine FuNction qcBasicDispatch(command$, completed$)
   LOCal deadline, waitingKey$(1)
   IF NOT qcBasicIdle THEN
     notice$ = "SuperBASIC needs an idle, empty command prompt."
     qcDraw : RETurn 0
   END IF
-  COMMAND_LINE
-  TYPE_IN command$ & CHR$(10)
+  IF smsq THEN
+    IF NOT qcSmsDispatch(command$ & CHR$(10)) THEN
+      notice$ = "SBASIC command queue unavailable. Check Job 0 and retry."
+      qcDraw : RETurn 0
+    END IF
+  ELSE
+    COMMAND_LINE
+    TYPE_IN command$ & CHR$(10)
+  END IF
   CURSOR_ON #5
   deadline = DATE + 8
   REPeat basicWait
     waitingKey$ = INKEY$(#5,5)
-    IF FTEST(completed$) = 0 AND qcBasicIdle THEN RETurn 1
+    IF qcNeedsDraw THEN qcDraw
+    IF FTEST(completed$) = 0 AND qcBasicIdle THEN
+      IF smsq THEN
+        qcSmsPick PEEK_L(qcChannelBlock(chatChannelId)+8)
+        qcDraw
+      END IF
+      RETurn 1
+    END IF
     IF DATE >= deadline THEN EXIT basicWait
   END REPeat basicWait
+  IF smsq THEN qcSmsPick PEEK_L(qcChannelBlock(chatChannelId)+8)
   notice$ = "No completion signal. Check SuperBASIC before retrying."
   qcDraw
   RETurn 0
 END DEFine qcBasicDispatch
 
-DEFine PROCedure qcBasic(operation$)
+DEFine PROCedure qcBasic(operation$,proposed)
   LOCal ticket$(8), temporary$(24), destination$(24), backup$(24), staged$(24)
   LOCal saveCmd$(80), approve$(1), pos, keyValue
   basicTicket$ = ""
@@ -268,10 +409,13 @@ DEFine PROCedure qcBasic(operation$)
     destination$ = share$ & "qcb" & ticket$ & "_bas"
     notice$ = "Replace BASIC in memory? Y = back up and load. Esc = cancel."
     qcDraw
-    approve$ = INKEY$(#5,-1)
-    IF approve$ <> "y" AND approve$ <> "Y" THEN
-      notice$ = "Load cancelled." : qcDraw : RETurn
-    END IF
+    REPeat basicApproval
+      approve$ = INKEY$(#5,8)
+      IF approve$ = "y" OR approve$ = "Y" THEN EXIT basicApproval
+      IF approve$ = CHR$(27) THEN notice$ = "Load cancelled." : qcDraw : RETurn
+      IF approve$ = CHR$(244) THEN chatPainted = 0
+      IF qcNeedsDraw THEN qcDraw
+    END REPeat basicApproval
   END IF
   IF FTEST(temporary$) <> -7 OR FTEST(destination$) <> -7 THEN
     notice$ = "A transfer file already exists. Please begin again." : qcDraw : RETurn
@@ -283,6 +427,11 @@ DEFine PROCedure qcBasic(operation$)
   END IF
   backup$ = destination$
   qcLine "Backup: " & backup$
+  IF proposed THEN
+    basicLoadChecked = 0
+    qcExchange "basic-check-backup",ticket$
+    IF NOT basicLoadChecked THEN RETurn
+  END IF
   staged$ = share$ & "qcp" & ticket$ & "_bas"
   destination$ = share$ & "qcr" & ticket$ & "_bas"
   IF FTEST(staged$) <> 0 OR FTEST(temporary$) <> -7 OR FTEST(destination$) <> -7 THEN
@@ -304,9 +453,14 @@ DEFine PROCedure qcPick(menuRequest$,choiceAction$,menuTitle$,menuVerb$)
     focused = 0
     REPeat menuKeysLoop
       qcMenuDraw focused,menuTitle$,menuVerb$
-      menuKey$ = INKEY$(#5,-1)
-      menuCode = CODE(menuKey$)
+      REPeat menuWait
+        menuKey$ = INKEY$(#5,8)
+        IF LEN(menuKey$) OR qcNeedsDraw THEN EXIT menuWait
+      END REPeat menuWait
+      menuCode = 0
+      IF LEN(menuKey$) THEN menuCode = CODE(menuKey$)
       SELect ON menuCode
+        =244: chatPainted = 0
         =27: qcDraw : RETurn
         =208: IF focused > 0 THEN focused = focused - 1
         =216: IF focused + 1 < menuCount THEN focused = focused + 1
@@ -329,6 +483,7 @@ END DEFine qcPick
 
 DEFine PROCedure qcMenuDraw(focused,title$,verb$)
   LOCal listRow
+  IF NOT qcPrepareDraw THEN RETurn
   CLS #5
   INK #5,4 : AT #5,0,0 : PRINT #5,title$;" ";menuPage;"/";menuPages;
   INK #5,7
@@ -399,6 +554,7 @@ DEFine PROCedure qcExchange(action$,argument$)
         IF status$ = "ATTACHED" THEN attached$ = returnedPrompt$
         IF status$ = "DETACHED" THEN attached$ = ""
         IF status$ = "BASIC" AND LEN(returnedPrompt$) = 8 THEN basicTicket$ = returnedPrompt$
+        IF status$ = "BASIC-CHECK-OK" THEN basicLoadChecked = 1
       END IF
       IF status$ = "SOURCES" OR status$ = "FILES" THEN
         INPUT #chan,menuPage : INPUT #chan,menuPages
@@ -444,12 +600,13 @@ DEFine PROCedure qcExchange(action$,argument$)
         END IF
       END IF
       IF CODE(key$) = 208 THEN follow = 0 : qcScroll 208
-      IF CODE(key$) = 244 THEN qcDraw
+      IF CODE(key$) = 244 THEN chatPainted = 0
       IF CODE(key$) = 216 THEN
         qcScroll 216
         IF viewLine + 17 >= lineCount THEN follow = 1
       END IF
     END IF
+    IF qcNeedsDraw THEN qcDraw
     IF DATE >= deadline THEN
       IF isPrompt AND stopped = 0 THEN
         chan = FOP_NEW(cancel$)
@@ -459,6 +616,7 @@ DEFine PROCedure qcExchange(action$,argument$)
       qcDraw : RETurn
     END IF
   END REPeat exchangeLoop
+  IF action$ = "ask" AND status$ = "BASIC-PROPOSAL" AND stopped = 0 THEN basicProposed = 1
   qcLine ""
   IF follow OR status$ = "OPEN" THEN qcBottom
   notice$ = "" : qcDraw
