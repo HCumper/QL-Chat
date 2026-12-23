@@ -12,6 +12,13 @@ open System.Threading.Tasks
 open Chats
 
 type Result = { Completed: bool; WebParts: Citations.Part list }
+type Provider = OpenAI | OpenRouterFree
+
+let freeModel = "openrouter/free"
+
+let providerName = function
+    | OpenAI -> "OpenAI"
+    | OpenRouterFree -> "OpenRouter Free"
 
 let tryProperty (name: string) (element: JsonElement) =
     if element.ValueKind = JsonValueKind.Object then
@@ -56,9 +63,13 @@ let webParts (response: JsonElement) : Citations.Part list = [
                 | _ -> ()
 ]
 
-let ask (http: HttpClient) (selection: Models.Selection) search (attachment: Attachment option) (basicProgram: Attachment option)
+let askWithProvider provider (http: HttpClient) (selection: Models.Selection) search (attachment: Attachment option) (basicProgram: Attachment option)
         (emit: string -> unit) context prompt (cancellation: CancellationToken) = task {
-    use request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses")
+    let free = provider = OpenRouterFree
+    if free && search then raise (ChatError "Web search is unavailable in OpenRouter Free. Send a regular prompt instead.")
+    let name = providerName provider
+    let endpoint = if free then "https://openrouter.ai/api/v1/responses" else "https://api.openai.com/v1/responses"
+    use request = new HttpRequestMessage(HttpMethod.Post, endpoint)
     let instructions = "Answer in clear plain text for a small text terminal. Be concise unless asked for detail. Use simple punctuation and short paragraphs."
     let basicInstructions =
         " QL Chat can propose loading a program into the Sinclair QL's SuperBASIC interpreter. "
@@ -70,15 +81,15 @@ let ask (http: HttpClient) (selection: Models.Selection) search (attachment: Att
         + "Ask for clarification if the requested edit is unspecified. Loading requires the user's confirmation. Never claim the program has already been loaded or run."
     let payload =
         JsonSerializer.SerializeToNode(
-            {| model = selection.Model
+            {| model = if free then freeModel else selection.Model
                instructions =
                    if search then instructions + " Search the web and cite the sources that support your answer. Leave citation numbering to the client."
                    else instructions + basicInstructions
                input = context @ [ { role = "user"; content = prompt } ]
-               max_output_tokens = Models.outputBudget selection
+               max_output_tokens = if free then 4096 else Models.outputBudget selection
                store = false
                stream = true |}).AsObject()
-    if selection.Effort <> "auto" then
+    if not free && selection.Effort <> "auto" then
         payload["reasoning"] <- JsonSerializer.SerializeToNode({| effort = selection.Effort |})
     if search then
         payload["tools"] <- JsonSerializer.SerializeToNode([ dict [ "type", "web_search" ] ])
@@ -106,14 +117,19 @@ let ask (http: HttpClient) (selection: Models.Selection) search (attachment: Att
     if not response.IsSuccessStatusCode then
         let message =
             match response.StatusCode with
+            | (HttpStatusCode.Unauthorized | HttpStatusCode.Forbidden) when free ->
+                "OpenRouter rejected the key or access. Run the Windows OpenRouter key setup again."
             | HttpStatusCode.Unauthorized | HttpStatusCode.Forbidden -> "OpenAI rejected the Windows API key or project access."
+            | HttpStatusCode.PaymentRequired when free -> "OpenRouter rejected the request under this account's credit settings. Check the key and account."
+            | HttpStatusCode.NotFound when free -> "OpenRouter Free has no model available for this request. Try again later."
             | HttpStatusCode.NotFound -> "OpenAI could not find this model. Check /model and API project access."
             | HttpStatusCode.BadRequest when search ->
                 "OpenAI rejected the search request. Try a web-capable model such as gpt-6-luna, or check /effort."
-            | HttpStatusCode.BadRequest when selection.Effort <> "auto" ->
+            | HttpStatusCode.BadRequest when not free && selection.Effort <> "auto" ->
                 "OpenAI rejected the request. Check /model and /effort, or try /effort auto."
+            | HttpStatusCode.TooManyRequests when free -> "OpenRouter Free limit reached or its models are busy. Try again later."
             | HttpStatusCode.TooManyRequests -> "OpenAI rate limit or quota reached. Check the API project."
-            | status -> $"OpenAI returned HTTP {int status}. Check API project and model settings."
+            | status -> $"{name} returned HTTP {int status}."
         raise (ChatError message)
 
     use! stream = response.Content.ReadAsStreamAsync(cancellation)
@@ -142,13 +158,15 @@ let ask (http: HttpClient) (selection: Models.Selection) search (attachment: Att
                     | Some "response.completed" -> finish true root
                     | Some "response.incomplete" -> finish false root
                     | Some "response.failed" | Some "error" ->
-                        raise (ChatError "OpenAI reported a streaming error.")
+                        raise (ChatError $"{name} reported a streaming error.")
                     | _ -> ()
         elif line.StartsWith("data:", StringComparison.Ordinal) then
             let data = line.Substring(5)
             eventData.Append(if data.StartsWith(' ') then data.Substring(1) else data).Append('\n') |> ignore
     return defaultArg finished { Completed = false; WebParts = [] }
 }
+
+let ask http = askWithProvider OpenAI http
 
 let demo search (attachment: Attachment option) (_basicProgram: Attachment option) (emit: string -> unit)
          (context: Message list) prompt (cancellation: CancellationToken) = task {

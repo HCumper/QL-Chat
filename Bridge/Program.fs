@@ -74,7 +74,7 @@ let monitorStop marker keepAlive (turn: CancellationTokenSource) (doneToken: Can
     with :? OperationCanceledException when doneToken.IsCancellationRequested -> ()
 }
 
-let generate (ask: (string -> unit) -> Message list -> string -> CancellationToken -> Task<Responses.Result>)
+let generate providerName (ask: (string -> unit) -> Message list -> string -> CancellationToken -> Task<Responses.Result>)
              (timeLimit: TimeSpan) stop (shutdown: CancellationToken) context prompt emit = task {
     use turn = CancellationTokenSource.CreateLinkedTokenSource(shutdown)
     use monitorDone = new CancellationTokenSource()
@@ -88,16 +88,16 @@ let generate (ask: (string -> unit) -> Message list -> string -> CancellationTok
             turn.Token.ThrowIfCancellationRequested()
             let! result = ask emit context prompt turn.Token
             if result.Completed then return "OK", "", result.WebParts
-            else return "INCOMPLETE", "OpenAI ended the reply before completing it.", result.WebParts
+            else return "INCOMPLETE", $"{providerName} ended the reply before completing it.", result.WebParts
         with
         | :? OperationCanceledException when shutdown.IsCancellationRequested ->
             return "STOPPED", "", []
         | :? OperationCanceledException ->
             if stop |> Option.exists (fst >> File.Exists) then return "STOPPED", "Reply stopped.", []
-            else return "INCOMPLETE", "OpenAI timed out.", []
+            else return "INCOMPLETE", $"{providerName} timed out.", []
         | ChatError message -> return "ERROR", message, []
-        | :? HttpRequestException -> return "ERROR", "Could not connect to OpenAI from Windows.", []
-        | :? JsonException -> return "ERROR", "OpenAI returned an unreadable stream.", []
+        | :? HttpRequestException -> return "ERROR", $"Could not connect to {providerName} from Windows.", []
+        | :? JsonException -> return "ERROR", $"{providerName} returned an unreadable stream.", []
         | :? IOException -> return "ERROR", "The reply stream was interrupted.", []
     }
     monitorDone.Cancel()
@@ -106,7 +106,7 @@ let generate (ask: (string -> unit) -> Message list -> string -> CancellationTok
     return status, notice, parts
 }
 
-let runPrompt (store: Store) ask search timeLimit marker (shutdown: CancellationToken) chatId prompt publishLines = task {
+let runPrompt (store: Store) providerName ask search timeLimit marker (shutdown: CancellationToken) chatId prompt publishLines = task {
     if prompt = "" then raise (ChatError "Enter a prompt first.")
     let chat = if chatId = "-" then store.New(prompt) else store.Load(chatId)
     let answer = StringBuilder()
@@ -124,7 +124,7 @@ let runPrompt (store: Store) ask search timeLimit marker (shutdown: Cancellation
     let! status, notice, parts =
         let file = if search then None else chat.Attachment
         let basicProgram = if search then None else chat.BasicProgram
-        generate (ask file basicProgram) timeLimit (Some (marker, fun () -> publishLines [])) shutdown (turnMessages chat.Turns) prompt emit
+        generate providerName (ask file basicProgram) timeLimit (Some (marker, fun () -> publishLines [])) shutdown (turnMessages chat.Turns) prompt emit
     let answerText, matchingSources =
         if search then
             let rendered, matched = Citations.format (sources chat) parts
@@ -134,7 +134,7 @@ let runPrompt (store: Store) ask search timeLimit marker (shutdown: Cancellation
             else rendered, matched
         else answer.ToString(), []
     if status = "OK" && String.IsNullOrWhiteSpace(answerText) then
-        raise (ChatError "OpenAI returned no displayable text.")
+        raise (ChatError $"{providerName} returned no displayable text.")
     let lines = wrap answerText |> Seq.truncate 121 |> Seq.toList
     let rest =
         if lines.Length > 120 then List.take 119 lines @ [ "[Display limit reached.]" ]
@@ -306,12 +306,17 @@ let errorMessage error =
     | :? IOException | :? UnauthorizedAccessException -> "Windows could not read or write the chat files."
     | _ -> raise error
 
-let watch (folder: string) storage defaultModel ask openUrl (cancellation: CancellationToken) = task {
+let watch (folder: string) storage provider defaultModel ask openUrl (cancellation: CancellationToken) = task {
     let store = Store(storage)
     let inbox = Attachments.Inbox(Path.TrimEndingDirectorySeparator(folder) + "-attachments")
     let memory = BasicMemory.Exchange(folder)
     let preferences = Path.Combine(storage, "preferences.json")
     let mutable selection = Models.read preferences
+    let free = provider = Responses.OpenRouterFree
+    let name = Responses.providerName provider
+    let activeModel () : Models.Selection =
+        if free then { Model = Responses.freeModel; Effort = "auto" }
+        else Models.effective defaultModel selection
     let readyName = Regex(@"\Aqcrdy([0-9]{15})\z", RegexOptions.IgnoreCase)
     let mutable legacy = None
     while true do
@@ -339,13 +344,15 @@ let watch (folder: string) storage defaultModel ask openUrl (cancellation: Cance
                                     raise (ChatError "Request expired. Please send it again.")
                                 match parsed with
                                 | Command (("ask" | "search") as operation, chatId, argument) ->
-                                    let active = Models.effective defaultModel selection
+                                    let active = activeModel ()
                                     let search = operation = "search"
                                     let timeLimit = Models.timeLimit active
-                                    let timeLimit = if search then max timeLimit (TimeSpan.FromSeconds(120)) else timeLimit
+                                    let timeLimit = if search || free then max timeLimit (TimeSpan.FromSeconds(120)) else timeLimit
                                     Console.WriteLine($"Model for {id}: {active.Model} ({active.Effort})")
-                                    return! runPrompt store (ask active search) search timeLimit marker cancellation chatId argument
+                                    return! runPrompt store name (ask active search) search timeLimit marker cancellation chatId argument
                                                        (fun lines -> send ("DATA" :: lines))
+                                | Command (("model" | "effort"), _, _) when free ->
+                                    return payload "NOTICE" [ "OpenRouter Free selects a free model for each request."; "Model  openrouter/free"; "Effort  auto" ]
                                 | Command (("model" | "effort") as operation, _, argument) ->
                                     let changed, lines = Models.command defaultModel selection operation argument
                                     match changed with
@@ -364,9 +371,9 @@ let watch (folder: string) storage defaultModel ask openUrl (cancellation: Cance
                                         | prior, Some (last, messages) when prior = last -> messages
                                         | _ -> raise (ChatError "Chat context is unavailable. Type /new to start again.")
                                     let answer = StringBuilder()
-                                    let active = Models.effective defaultModel selection
+                                    let active = activeModel ()
                                     let! status, notice, _ =
-                                        generate (ask active false None None) (TimeSpan.FromSeconds(65)) None cancellation context prompt
+                                        generate name (ask active false None None) (TimeSpan.FromSeconds(65)) None cancellation context prompt
                                                  (fun delta -> answer.Append(delta) |> ignore)
                                     let response = answer.ToString()
                                     if status = "OK" && response <> "" then
@@ -376,7 +383,7 @@ let watch (folder: string) storage defaultModel ask openUrl (cancellation: Cance
                                         let shown = if lines.Length > 120 then List.take 119 lines @ [ "[Display limit reached.]" ] else lines
                                         return payload "OK" shown
                                     else
-                                        return payload "ERROR" (wrap (if notice = "" then "OpenAI returned no text." else notice) |> Seq.toList)
+                                        return payload "ERROR" (wrap (if notice = "" then $"{name} returned no text." else notice) |> Seq.toList)
                             with error -> return payload "ERROR" (errorMessage error |> wrap |> Seq.toList)
                         }
                         if isLegacy then publish (mailbox "qcres") (result.Status :: result.Lines)
@@ -402,6 +409,7 @@ let runWithEmulator settings (shutdown: CancellationTokenSource) run = task {
         start.ArgumentList.Add("-ini")
     start.ArgumentList.Add(configuration)
     start.Environment.Remove("OPENAI_API_KEY") |> ignore
+    start.Environment.Remove("OPENROUTER_API_KEY") |> ignore
     use emulator = Process.Start(start)
     let emulatorExit = emulator.WaitForExitAsync()
     let bridge = run shutdown.Token
@@ -414,30 +422,37 @@ let runWithEmulator settings (shutdown: CancellationTokenSource) run = task {
 let parseArguments args =
     match Array.toList args with
     | folder :: options ->
-        let demo, rest =
+        let demo, provider, rest =
             match options with
-            | "--demo" :: remaining -> true, remaining
-            | _ -> false, options
+            | "--demo" :: remaining -> true, Responses.OpenAI, remaining
+            | "--openrouter-free" :: remaining -> false, Responses.OpenRouterFree, remaining
+            | _ -> false, Responses.OpenAI, options
         match rest with
-        | [] -> Some (folder, demo, None)
+        | [] -> Some (folder, demo, provider, None)
         | ["--qemulator"; executable; configuration] ->
-            Some (folder, demo, Some { Executable = executable; Configuration = configuration; Qpc = false })
+            Some (folder, demo, provider, Some { Executable = executable; Configuration = configuration; Qpc = false })
         | ["--qpc"; executable; configuration] ->
-            Some (folder, demo, Some { Executable = executable; Configuration = configuration; Qpc = true })
+            Some (folder, demo, provider, Some { Executable = executable; Configuration = configuration; Qpc = true })
         | _ -> None
     | [] -> None
 
 [<EntryPoint>]
 let main args =
     match parseArguments args with
-    | Some (folder, demo, emulator) ->
-        let key = Environment.GetEnvironmentVariable("OPENAI_API_KEY")
+    | Some (folder, demo, provider, emulator) ->
+        let free = provider = Responses.OpenRouterFree
+        let keyVariable = if free then "OPENROUTER_API_KEY" else "OPENAI_API_KEY"
+        let key = Environment.GetEnvironmentVariable(keyVariable)
         let model =
             match Environment.GetEnvironmentVariable("QLCHAT_MODEL") with
             | model when not (String.IsNullOrWhiteSpace model) -> model.Trim()
             | _ -> "gpt-4.1-mini"
         if not demo && String.IsNullOrWhiteSpace key then
-            Console.Error.WriteLine("Set OPENAI_API_KEY in this Windows session, or start with --demo.")
+            let message = if free then "Run QL Chat Free to set up an OpenRouter key, or set OPENROUTER_API_KEY." else "Set OPENAI_API_KEY in this Windows session, or start with --demo."
+            Console.Error.WriteLine(message)
+            2
+        elif free && not (Regex.IsMatch(key.Trim(), @"\Ask-or-[A-Za-z0-9_-]+\z")) then
+            Console.Error.WriteLine("The OpenRouter key format is invalid. Run the Windows OpenRouter key setup again.")
             2
         else
             use shutdown = new CancellationTokenSource()
@@ -445,18 +460,23 @@ let main args =
             if not demo then
                 http.DefaultRequestHeaders.Authorization <- AuthenticationHeaderValue("Bearer", key.Trim())
             Environment.SetEnvironmentVariable("OPENAI_API_KEY", null, EnvironmentVariableTarget.Process)
+            Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", null, EnvironmentVariableTarget.Process)
             let ask =
-                fun selection -> if demo then Responses.demo else Responses.ask http selection
+                fun selection ->
+                    if demo then Responses.demo
+                    elif free then Responses.askWithProvider provider http selection
+                    else Responses.ask http selection
             Console.CancelKeyPress.Add(fun event -> event.Cancel <- true; shutdown.Cancel())
             try
                 let fullPath = Path.GetFullPath(folder)
                 Directory.CreateDirectory(fullPath) |> ignore
                 use folderLock = File.Open(Path.Combine(fullPath, ".qlchat.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
-                let mode = if demo then "offline demo" else model
+                let mode = if demo then "offline demo" elif free then "OpenRouter Free" else model
                 Console.WriteLine($"QL Chat bridge ({mode})")
                 Console.WriteLine($"Watching {fullPath}. Press Ctrl+C to stop.")
-                let storage = Path.TrimEndingDirectorySeparator(fullPath) + (if demo then "-demo-chats" else "-chats")
-                let run = watch fullPath storage model ask openInBrowser
+                let suffix = if demo then "-demo-chats" elif free then "-openrouter-chats" else "-chats"
+                let storage = Path.TrimEndingDirectorySeparator(fullPath) + suffix
+                let run = watch fullPath storage provider model ask openInBrowser
                 let session =
                     match emulator with
                     | Some settings -> runWithEmulator settings shutdown run
@@ -475,5 +495,5 @@ let main args =
                 Console.Error.WriteLine($"Could not start the emulator. {error.Message}")
                 1
     | None ->
-        Console.Error.WriteLine("Usage: QLChat.Bridge <shared-folder> [--demo] [--qemulator <exe> <config> | --qpc <exe> <ini>]")
+        Console.Error.WriteLine("Usage: QLChat.Bridge <shared-folder> [--demo | --openrouter-free] [--qemulator <exe> <config> | --qpc <exe> <ini>]")
         2

@@ -3,6 +3,8 @@
 /shared/
 /shared-chats/
 /shared-demo-chats/
+/shared-openrouter-chats/
 /shared-attachments/
+/.qlchat-free/
 .env
 .env.*

@@ -1,15 +1,26 @@
-param([switch]$Demo, [switch]$DebugConsole, [switch]$Qpc)
+param([switch]$Demo, [switch]$DebugConsole, [switch]$Qpc, [switch]$OpenRouterFree, [switch]$ConfigureOpenRouter)
 
 $ErrorActionPreference = 'Stop'
 try {
+    if ($ConfigureOpenRouter) { $OpenRouterFree = $true }
     $shared = Join-Path $PSScriptRoot 'shared'
-    $artifacts = 'C:\Source\codex-workspace\artifacts\qlchat'
+    $artifacts = if ($OpenRouterFree) { Join-Path $PSScriptRoot 'runtime' } else { 'C:\Source\codex-workspace\artifacts\qlchat' }
     $bridge = Join-Path $artifacts 'windows\QLChat.Bridge.exe'
+    if ($OpenRouterFree) {
+        [IO.Directory]::CreateDirectory($shared) | Out-Null
+        foreach ($file in 'boot', 'qlchat_exe', 'turbo_tk') {
+            $destination = Join-Path $shared $file
+            if (!(Test-Path -LiteralPath $destination -PathType Leaf)) {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot "ql\$file") -Destination $destination
+            }
+        }
+    }
     $client = Join-Path $shared 'qlchat_exe'
     $toolkit = Join-Path $shared 'turbo_tk'
     if ($Qpc) {
-        $profile = Join-Path $artifacts 'qpc'
-        $emulator = Join-Path $profile 'QPC2.exe'
+        $qpcRuntime = Join-Path $artifacts 'qpc'
+        $profile = if ($OpenRouterFree) { Join-Path $PSScriptRoot '.qlchat-free' } else { $qpcRuntime }
+        $emulator = Join-Path $qpcRuntime 'QPC2.exe'
         $config = Join-Path $profile 'QLChat.ini'
         $disk = Join-Path $profile 'QLChatBoot.win'
         $boot = Join-Path $PSScriptRoot 'ql\qpc_boot.win.gz'
@@ -24,8 +35,9 @@ try {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "QL Chat could not find $path." }
     }
     if ($Qpc) {
-        $smsqe = Join-Path $profile 'smsqe.bin'
+        $smsqe = Join-Path $qpcRuntime 'smsqe.bin'
         if (!(Test-Path -LiteralPath $smsqe -PathType Leaf)) { throw "QL Chat could not find $smsqe." }
+        [IO.Directory]::CreateDirectory($profile) | Out-Null
         if (!(Test-Path -LiteralPath $disk -PathType Leaf)) {
             $compressed = [IO.File]::OpenRead($boot)
             try {
@@ -76,16 +88,23 @@ ConvertFileExtension=0
         throw "QL Chat could not find $config."
     }
 
-    if (!$Demo) { . C:\Source\codex-workspace\Use-OpenAI.ps1 }
-
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $bridge
     $start.WorkingDirectory = $PSScriptRoot
     $start.UseShellExecute = $false
     $start.CreateNoWindow = !$DebugConsole
     $start.RedirectStandardError = !$DebugConsole
-    $demoArg = if ($Demo) { ' --demo' } else { '' }
-    $start.Arguments = '"{0}"{1} {2} "{3}" "{4}"' -f $shared, $demoArg, $emulatorOption, $emulator, $config
+    $modeArg = if ($Demo) { ' --demo' } elseif ($OpenRouterFree) { ' --openrouter-free' } else { '' }
+    if (!$Demo -and $OpenRouterFree) {
+        . (Join-Path $PSScriptRoot 'OpenRouter-Setup.ps1')
+        $key = Get-QLChatOpenRouterKey -Configure:$ConfigureOpenRouter
+        if ([string]::IsNullOrWhiteSpace($key)) { return }
+        $start.EnvironmentVariables.Remove('OPENAI_API_KEY')
+        $start.EnvironmentVariables['OPENROUTER_API_KEY'] = $key
+    } elseif (!$Demo) {
+        . C:\Source\codex-workspace\Use-OpenAI.ps1
+    }
+    $start.Arguments = '"{0}"{1} {2} "{3}" "{4}"' -f $shared, $modeArg, $emulatorOption, $emulator, $config
     $process = [Diagnostics.Process]::Start($start)
     try {
         $errors = if (!$DebugConsole) { $process.StandardError.ReadToEnd() }

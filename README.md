@@ -1,6 +1,16 @@
 # QL Chat
 
-QL Chat is a conversational client for the Sinclair QL. The front end is written in Structured SuperBASIC. A Windows console bridge written in F# on .NET 8 calls the OpenAI Responses API and exchanges plain-text files with Q-emuLator or QPC II.
+QL Chat is a conversational client for the Sinclair QL. The front end is written in Structured SuperBASIC. A Windows console bridge written in F# on .NET 8 calls OpenAI or OpenRouter Free and exchanges plain-text files with Q-emuLator or QPC II.
+
+## Use OpenRouter Free
+
+Install the [Windows .NET 8 Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0), extract this repository to a writable folder, then double-click **Start-QLChatFree.cmd**. It runs the included QPC emulator. On the first launch, click **Open OpenRouter keys**, sign up or sign in, and create a regular API key. Paste the key into QL Chat's setup window and choose **Save and start**. You can use the free router without buying credits or creating an OpenAI account. [OpenRouter Free Models Router](https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground)
+
+Windows encrypts the key for your account under `%LOCALAPPDATA%\QLChat`. Start QL Chat the same way next time. To replace the key, run `.\Start-QLChatFree.cmd -ConfigureOpenRouter`. A Windows desktop shortcut named **QL Chat Free** does the same first-time setup in the `C:\Source\QLChat` installation.
+
+This mode always sends ordinary chat to `openrouter/free`, which chooses a free model. Streaming, Stop, file attachments, and BASIC previews use the normal QL controls. `/model` and `/effort` display the free router and automatic effort. `/search` and web citations are available in OpenAI mode. Chats started in OpenRouter mode are saved in `shared-openrouter-chats` beside the mailbox.
+
+For an existing Q-emuLator setup, run `.\Launch-QLChat.ps1 -OpenRouterFree`. To run the bridge directly, set `OPENROUTER_API_KEY` in its Windows environment and pass `--openrouter-free` after the mailbox path.
 
 ## Desktop launcher
 
