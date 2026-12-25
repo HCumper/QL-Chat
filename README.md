@@ -2,7 +2,19 @@
 
 QL Chat is a conversational client for the Sinclair QL. The front end is written in Structured SuperBASIC. A Windows console bridge written in F# on .NET 8 calls OpenAI or OpenRouter Free and exchanges plain-text files with Q-emuLator or QPC II.
 
-## Use OpenRouter Free
+The source code is available on [GitHub at HCumper/QL-Chat](https://github.com/HCumper/QL-Chat).
+
+## Portable Windows release
+
+Extract the release ZIP and double-click **Start QL Chat.cmd**. Use your existing QPC II or Q-emuLator installation, .NET 8 Runtime (x64), and an API key from an OpenAI organization with credits. [Download the latest release](https://github.com/HCumper/QL-Chat/releases/latest) · [Portable release instructions](Portable.md)
+
+To package the checked-in Windows bridge and QL client, run `.\New-QLChatZip.ps1 -Destination <output.zip>` from PowerShell.
+
+## Use other AI services
+
+The portable Windows ZIP uses OpenAI. The repository also includes OpenRouter Free, which connects to OpenRouter using its own account and API key.
+
+### Use OpenRouter Free
 
 Install the [Windows .NET 8 Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0), extract this repository to a writable folder, then double-click **Start-QLChatFree.cmd**. It runs the included QPC emulator. On the first launch, click **Open OpenRouter keys**, sign up or sign in, and create a regular API key. Paste the key into QL Chat's setup window and choose **Save and start**. You can use the free router without buying credits or creating an OpenAI account. [OpenRouter Free Models Router](https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground)
 
@@ -10,7 +22,15 @@ Windows encrypts the key for your account under `%LOCALAPPDATA%\QLChat`. Start Q
 
 This mode always sends ordinary chat to `openrouter/free`, which chooses a free model. Streaming, Stop, file attachments, and BASIC previews use the normal QL controls. `/model` and `/effort` display the free router and automatic effort. `/search` and web citations are available in OpenAI mode. Chats started in OpenRouter mode are saved in `shared-openrouter-chats` beside the mailbox.
 
-For an existing Q-emuLator setup, run `.\Launch-QLChat.ps1 -OpenRouterFree`. To run the bridge directly, set `OPENROUTER_API_KEY` in its Windows environment and pass `--openrouter-free` after the mailbox path.
+For an existing Q-emuLator setup, run `.\Launch-QLChat.ps1 -OpenRouterFree` from the repository. To run the bridge directly, set `OPENROUTER_API_KEY` in its Windows environment and start it with the folder you have mounted as the mailbox.
+
+```powershell
+& .\runtime\windows\QLChat.Bridge.exe .\shared --openrouter-free
+```
+
+### Use a specific model or provider
+
+OpenRouter Free chooses from the free models available for each request. Selecting a specific model such as Claude through OpenRouter would require a named-model option in the bridge and the relevant OpenRouter credits for a paid model. Direct access to another provider, such as Anthropic, DeepSeek, or Kimi, would require adding that provider's authentication, request format, and streaming support to the F# bridge. This can use the same QL client and mailbox. [OpenRouter model selection](https://openrouter.ai/docs/quickstart)
 
 ## Desktop launcher
 
@@ -65,6 +85,25 @@ The Windows default is `gpt-4.1-mini`. Set `QLCHAT_MODEL` before starting the br
 1. In Q-emuLator, use the JS ROM with 640 KiB RAM and enable Toolkit II. If Toolkit II is loaded but its commands are inactive, enter `TK2_EXT` at the SuperBASIC prompt.
 2. On microdrive slot 1, select **Attach Directory** and choose `C:\Source\QLChat\shared`, the same directory the bridge is watching.
 3. Before starting any jobs, enter `LRESPR mdv1_turbo_tk` at the SuperBASIC prompt to load the QDOS edition of Turbo Toolkit if it is not already resident. Then enter `EXEC mdv1_qlchat_exe`. The desktop launcher loads the toolkit at boot. [Turbo Toolkit manual](https://www.sinclairql.net/djw/docs/ebooks/QL%20Turbo%20Toolkit%20User%20Manual%20-%20Simon%20N%20Goodwin.pdf#page=24)
+
+## Try other QL emulators
+
+QPC II and Q-emuLator have tested launchers. Other emulators need manual setup and testing. The key requirement is a writable QL drive backed by the same live directory that the Windows bridge watches. For example, SMSQmulator has an SFA host-directory device and supports Q-emuLator file headers. [SMSQmulator documentation](https://www.wlenerz.com/smsqmulator/index.html), [file header support](https://www.wlenerz.com/smsqmulator/version.html)
+
+1. Map a host folder to a writable QL device such as `sfa1_`. Check that Windows can see a file created by the QL and that the QL can read and delete a file created by Windows. A virtual disk image can hold the program, while the mailbox needs live access to the individual files.
+2. The supplied client looks for `mdv1_`. If your emulator can expose the shared folder under that name, use the supplied executable. Otherwise, change `share$` in `ql/qlchat.ssb` to the mapped device and [rebuild the client](#edit-and-regenerate-the-client). Transfer `qlchat_exe` with its QDOS executable header intact, load Turbo Toolkit, then `EXEC` the job from its QL device.
+3. Run the bridge in offline demo mode and send a short prompt. Check that a reply arrives before trying an API-backed session. Also check screen repaint and interpreter-memory operations on the emulator's ROM or SMSQ/E build before relying on them.
+
+```powershell
+& .\runtime\windows\QLChat.Bridge.exe .\shared --demo
+```
+
+## Run on a real Sinclair QL
+
+Real hardware is an untested port. Start by transferring the compiled job and the Toolkit files to QL storage using a transfer method that preserves QDOS file headers. An expanded-memory QL is the starting point for testing, since the Q-emuLator profile uses 640 KiB and the stock 128 KiB configuration is unverified. The Windows PC still runs the bridge and holds the API key. [QL file transfer guide](https://sinclairql.net/djw/gen/pcqlxfer/index.html)
+
+- **With a live host-backed drive**, use the same [manual mailbox setup](#try-other-ql-emulators) and set `share$` to that drive if needed. A microdrive cartridge, floppy, or SD card can transfer the program to the QL. Live chat also needs a connection that delivers each request and reply while both programs are running.
+- **With a serial link**, connect the QL's `SER2` port to a PC serial port or USB-to-RS-232 adapter using a cable wired for your QL model. First verify text can travel in both directions. QL Chat would then need a serial transport on the QL and in the bridge, or a relay that copies the [mailbox files](#mailbox-format) in both directions. Start with a short offline request and reply before adding streaming and Stop. [QL serial cabling guide](https://www.sinclairql.net/djw/gen/serial/serial.html)
 
 ## Use QL Chat
 
